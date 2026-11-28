@@ -78,3 +78,22 @@ test("mobile: reconcilia sacola antiga sem enviar pedidos ou reutilizar preços 
   expect(storedAfter[0].product.price).toBe(19.9);
   expect(storedAfter[0].totalPrice).toBe(39.8);
 });
+
+test("CX 2.1: loja antiga sem banner e sem fotos mantém navegação e compra", async ({ page }) => {
+  await page.goto("/loja-e2e");
+  await expect(page.getByRole("heading", {name:"Loja E2E CI",level:1})).toBeVisible();
+  await expect(page.locator("[data-storefront-hero]")).toHaveCount(0);
+  const cards = page.locator("[data-product-card]");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.locator("[data-product-photo]")).toHaveCount(0);
+  await expect(cards.first().locator("[data-product-noimage-action]")).toBeVisible();
+  const nav = page.getByRole("navigation", {name:"Navegação do consumidor"});
+  await expect(nav).toBeVisible();
+  await expect(nav.getByRole("button",{name:"Benefícios"})).toBeVisible({timeout:15000});
+  await nav.getByRole("button",{name:"Sacola",exact:true}).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("button",{name:"Adicionar mais itens"}).click();
+  await cards.first().click();
+  await expect(page.locator("[data-product-detail-photo]")).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toBeVisible();
+});

@@ -110,7 +110,7 @@ export interface OrderTrackingResponse {
 
 export interface StorefrontTheme {
   hero_style: "banner" | "split" | "spotlight";
-  catalog_layout: "grid" | "list";
+  catalog_layout: "grid" | "list" | "adaptive";
   card_style: "soft" | "outline" | "elevated";
   contrast_color: string;
   show_logo: boolean;
@@ -122,6 +122,14 @@ export interface StorefrontTheme {
   highlight_badge: string;
   promo_text: string;
   banner_product_links: Record<string, string>;
+  background_color?: string;
+  banner_size?: "auto" | "compact" | "standard" | "large";
+  banner_show_text?: boolean;
+  banner_show_action?: boolean;
+  banner_category_id?: string;
+  show_featured_section?: boolean;
+  show_promotion_discovery?: boolean;
+  show_benefits_discovery?: boolean;
 }
 
 export type CheckoutStep = "cart" | "address" | "payment" | "success";

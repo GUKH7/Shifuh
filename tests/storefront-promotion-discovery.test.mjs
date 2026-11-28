@@ -15,7 +15,7 @@ const bridge = fs.readFileSync(
   "utf8",
 );
 const storefrontBridges = fs.readFileSync(
-  "src/features/storefront/StorefrontBridges.tsx",
+  "src/features/storefront/StorefrontPage.tsx",
   "utf8",
 );
 const serviceRoleAudit = fs.readFileSync("scripts/audit-service-role.mjs", "utf8");
@@ -67,8 +67,7 @@ test("wheel copy covers every real unlock rule and keeps guards separate", () =>
 
 test("storefront renders active loyalty and wheel in one compact area before category navigation", () => {
   assert.match(storefrontBridges, /StorefrontPromotionDiscoveryBridge/);
-  assert.match(bridge, /\[data-catalog-nav\]/);
-  assert.match(bridge, /insertBefore\(target, catalogNavigation\)/);
+  assert.match(storefrontBridges, /<StorefrontPromotionDiscoveryBridge[\s\S]*?<div data-catalog-nav/);
   assert.match(bridge, /aria-label="Promoções da loja"/);
   assert.match(bridge, /promotions\.map/);
   assert.match(bridge, /index > 0 \? "border-t border-orange-100"/);

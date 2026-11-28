@@ -37,5 +37,11 @@ export function getContrastTextColor(hex: string) {
   const linearize = (value: number) =>
     value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
   const luminance = 0.2126 * linearize(red) + 0.7152 * linearize(green) + 0.0722 * linearize(blue);
-  return luminance > 0.42 ? "#111827" : "#ffffff";
+  if (1.05 / (luminance + 0.05) >= 4.5) return "#ffffff";
+  const darkLuminance = 0.2126 * linearize(17 / 255) + 0.7152 * linearize(24 / 255) + 0.0722 * linearize(39 / 255);
+  return (luminance + 0.05) / (darkLuminance + 0.05) >= 4.5 ? "#111827" : "#000000";
+}
+
+export function getReadableBrandColor(hex: string) {
+  return /^#[0-9a-f]{6}$/i.test(hex) && getContrastTextColor(hex) === "#ffffff" ? hex : "#1f2937";
 }

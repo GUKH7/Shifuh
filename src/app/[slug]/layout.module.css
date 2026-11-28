@@ -290,3 +290,38 @@
     bottom: calc(0.75rem + env(safe-area-inset-bottom));
   }
 }
+
+/* Consumer experience 2.1: text-first cards and explicit mobile navigation. */
+.scope [data-product-card]:not(:has([data-product-photo])),
+.scope [data-product-card]:has([data-product-image-unavailable]) {
+  grid-column: 1 / -1;
+}
+.scope [data-product-card]:not(:has([data-product-photo])) [data-product-noimage-action],
+.scope [data-product-card]:has([data-product-image-unavailable]) [data-product-noimage-action] {
+  display: inline-flex;
+}
+.scope [data-featured-photo]:has([data-product-image-unavailable]),
+.scope [data-product-detail-photo]:has([data-product-image-unavailable]) {
+  display: none;
+}
+.scope [data-catalog-layout="adaptive"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.scope [data-catalog-layout="adaptive"] > button {
+  margin-top: 0;
+}
+.scope [data-storefront-hero][data-banner-size="compact"] > div:first-child { height: 112px !important; aspect-ratio: auto !important; }
+.scope [data-storefront-hero][data-banner-size="standard"] > div:first-child { height: 164px !important; aspect-ratio: auto !important; }
+.scope [data-storefront-hero][data-banner-size="large"] > div:first-child { height: 218px !important; aspect-ratio: auto !important; }
+@media (min-width: 768px) {
+  .scope [data-catalog-layout="adaptive"] { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 1023px) {
+  .scope [data-consumer-experience] { padding-bottom: calc(11rem + env(safe-area-inset-bottom)) !important; }
+}
+@media (max-width: 639px) {
+  .scope [data-storefront-identity]:not([class~="-mt-1"]) > div:first-child { align-items: center; }
+  .scope [data-storefront-identity]:not([class~="-mt-1"]) > div:first-child > div[class~="flex-1"] { padding-top: 0; }
+}
