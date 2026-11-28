@@ -32,7 +32,7 @@ function benefitLabel(value: number, singular: string, plural: string) {
   return `${value} ${value === 1 ? singular : plural}`;
 }
 
-export default function StorefrontAccountAccessBridge() {
+export default function StorefrontAccountAccessBridge({ showBenefits = true }: {showBenefits?: boolean}) {
   const pathname = usePathname();
   const router = useRouter();
   const storeSlug = useMemo(() => getStoreSlug(pathname), [pathname]);
@@ -197,7 +197,7 @@ export default function StorefrontAccountAccessBridge() {
 
   const accountAccess = currentUser ? (
     <div className="hidden shrink-0 items-center gap-2 sm:flex">
-      {benefitsSummary}
+      {showBenefits && benefitsSummary}
 
       <details className="group relative shrink-0">
         <summary
@@ -244,12 +244,12 @@ export default function StorefrontAccountAccessBridge() {
       type="button"
       onClick={() => router.push(`/auth?returnUrl=${encodeURIComponent(pathname)}`)}
       className="hidden max-w-[300px] shrink-0 items-center gap-2.5 rounded-full border border-gray-200 bg-white px-3 py-2 text-left text-xs font-bold leading-4 text-gray-600 shadow-sm transition hover:border-gray-300 hover:bg-gray-50 hover:text-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-400 sm:flex"
-      aria-label="Entrar para acumular pontos e ganhar recompensas"
+      aria-label={showBenefits ? "Entrar para acumular pontos e ganhar recompensas" : "Entrar na minha conta"}
     >
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-500">
         <UserRound size={17} />
       </span>
-      <span>Entre para acumular pontos e ganhar recompensas</span>
+      <span>{showBenefits ? "Entre para acumular pontos e ganhar recompensas" : "Entrar na minha conta"}</span>
     </button>
   );
 

@@ -2,7 +2,7 @@ import "server-only";
 
 import { unstable_cache } from "next/cache";
 import { createClient } from "@supabase/supabase-js";
-import { DEFAULT_STOREFRONT_THEME } from "./constants";
+import { normalizeStorefrontTheme } from "./constants";
 import { filterAvailableStorefrontProducts } from "./catalog-navigation";
 import type { InitialStorefrontData } from "./initial-data";
 import type { Product, StorefrontTheme } from "./types";
@@ -50,10 +50,7 @@ async function loadPublicStorefront(slug: string): Promise<InitialStorefrontData
       )
     : [];
   const deliveryTiers = Array.isArray(restaurant.delivery_tiers) ? restaurant.delivery_tiers : [];
-  const storefrontTheme: StorefrontTheme = {
-    ...DEFAULT_STOREFRONT_THEME,
-    ...((restaurant.storefront_theme || {}) as Partial<StorefrontTheme>),
-  };
+  const storefrontTheme: StorefrontTheme = normalizeStorefrontTheme(restaurant.storefront_theme);
   const categories = Array.isArray(bundle?.categories) ? bundle.categories : [];
   const products = filterAvailableStorefrontProducts(
     (Array.isArray(bundle?.products) ? bundle.products : []) as Product[],

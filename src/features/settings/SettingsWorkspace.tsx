@@ -35,6 +35,8 @@ import { useToast } from "@/components/ui/toast-provider";
 import { AdminPageHeader, AdminPageShell } from "@/components/ui/admin-primitives";
 import { AdminErrorState, AdminPageSkeleton } from "@/components/ui/admin-page-states";
 import { CollapsibleSection, FieldHint, SettingsGroupHeading } from "./SettingsSections";
+import { normalizeStorefrontTheme } from "@/features/storefront/constants";
+import { StorefrontCustomizationPreview } from "./StorefrontCustomizationPreview";
 import {
   DEFAULT_IFOOD_CONNECTION_CHECK,
   DEFAULT_IFOOD_INTEGRATION,
@@ -86,7 +88,8 @@ export default function SettingsPage() {
   const [primaryColor, setPrimaryColor] = useState("#ff5a1f");
   const [logoUrl, setLogoUrl] = useState("");
   const [banners, setBanners] = useState<string[]>([]);
-  const [storefrontProducts, setStorefrontProducts] = useState<Array<{ id: string; name: string }>>([]);
+  const [storefrontProducts, setStorefrontProducts] = useState<Array<{ id: string; name: string; category_id: string; description: string | null; price: number; image_url: string | null }>>([]);
+  const [storefrontCategories, setStorefrontCategories] = useState<Array<{ id: string; name: string }>>([]);
   const [storefrontHeadline, setStorefrontHeadline] = useState("");
   const [storefrontSubheadline, setStorefrontSubheadline] = useState("");
   const [storefrontTheme, setStorefrontTheme] = useState<StorefrontTheme>(DEFAULT_STOREFRONT_THEME);
@@ -195,18 +198,18 @@ export default function SettingsPage() {
         setBanners(data.banners || []);
         setStorefrontHeadline(data.storefront_headline || "");
         setStorefrontSubheadline(data.storefront_subheadline || "");
-        setStorefrontTheme({
-          ...DEFAULT_STOREFRONT_THEME,
-          ...(data.storefront_theme || {}),
-        });
+        setStorefrontTheme(normalizeStorefrontTheme(data.storefront_theme));
 
         const { data: activeStorefrontProducts } = await supabase
           .from("products")
-          .select("id, name")
+          .select("id, name, category_id, description, price, image_url")
           .eq("restaurant_id", data.id)
           .eq("is_active", true)
           .order("name");
         setStorefrontProducts(activeStorefrontProducts || []);
+        const { data: categoryOptions } = await supabase.from("categories").select("id, name").eq("restaurant_id", data.id).order("name");
+        const activeCategoryIds = new Set((activeStorefrontProducts || []).map((product) => product.category_id));
+        setStorefrontCategories((categoryOptions || []).filter((category) => activeCategoryIds.has(category.id)));
 
         setAddress({
           zip: data.address_zip || "",
@@ -1327,13 +1330,62 @@ export default function SettingsPage() {
                   </label>
                   <label className="flex items-center justify-between rounded-2xl border border-[var(--line)] bg-white px-4 py-3">
                     <span className="inline-flex items-center gap-2 text-sm font-bold text-gray-700">
-                      Usar imagens de capa
-                      <FieldHint label="Mostra banners ou foto principal na capa da vitrine." />
+                      Exibir banner inicial
+                      <FieldHint label="Oculta toda a capa quando desativado, sem apagar imagens ou vínculos." />
                     </span>
                     <input type="checkbox" checked={storefrontTheme.show_banners} onChange={(e) => updateStorefrontTheme("show_banners", e.target.checked)} className="h-4 w-4 accent-[var(--brand)]" />
                   </label>
                 </div>
 
+
+                <div className="mt-4 grid gap-3 md:grid-cols-2">
+                  <label className="rounded-2xl border border-[var(--line)] bg-white p-3 text-sm font-bold">Cor de fundo
+                    <input aria-label="Cor de fundo da vitrine" type="color" value={storefrontTheme.background_color || "#f5f6f7"} onChange={(e) => updateStorefrontTheme("background_color", e.target.value)} className="mt-2 block h-11 w-16 rounded-lg" />
+                  </label>
+                  <label className="rounded-2xl border border-[var(--line)] bg-white p-3 text-sm font-bold">Layout do catálogo
+                    <select value={storefrontTheme.catalog_layout} onChange={(e) => updateStorefrontTheme("catalog_layout", e.target.value as StorefrontTheme["catalog_layout"])} className="mt-2 block min-h-11 w-full rounded-lg border p-2 text-sm">
+                      <option value="adaptive">Adaptativo</option><option value="list">Lista</option><option value="grid">Grade</option>
+                    </select>
+                  </label>
+                  <label className="rounded-2xl border border-[var(--line)] bg-white p-3 text-sm font-bold">Estilo do banner
+                    <select value={storefrontTheme.hero_style} onChange={(e) => updateStorefrontTheme("hero_style", e.target.value as StorefrontTheme["hero_style"])} className="mt-2 block min-h-11 w-full rounded-lg border p-2 text-sm">
+                      <option value="banner">Clássico</option><option value="split">Dividido</option><option value="spotlight">Destaque</option>
+                    </select>
+                  </label>
+                  <label className="rounded-2xl border border-[var(--line)] bg-white p-3 text-sm font-bold">Altura do banner
+                    <select value={storefrontTheme.banner_size || "auto"} onChange={(e) => updateStorefrontTheme("banner_size", e.target.value as StorefrontTheme["banner_size"])} className="mt-2 block min-h-11 w-full rounded-lg border p-2 text-sm">
+                      <option value="auto">Original (16:7 no celular)</option><option value="compact">Compacto</option><option value="standard">Padrão</option><option value="large">Expandido</option>
+                    </select>
+                  </label>
+                  <label className="rounded-2xl border border-[var(--line)] bg-white p-3 text-sm font-bold">Categoria do botão do banner
+                    <select value={storefrontTheme.banner_category_id || ""} onChange={(e) => updateStorefrontTheme("banner_category_id", e.target.value)} className="mt-2 block min-h-11 w-full rounded-lg border p-2 text-sm">
+                      <option value="">Sem categoria (usar vínculo do produto)</option>
+                      {storefrontCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+                    </select>
+                  </label>
+                  <label className="rounded-2xl border border-[var(--line)] bg-white p-3 text-sm font-bold">Estilo dos cartões
+                    <select value={storefrontTheme.card_style} onChange={(e) => updateStorefrontTheme("card_style", e.target.value as StorefrontTheme["card_style"])} className="mt-2 block min-h-11 w-full rounded-lg border p-2 text-sm">
+                      <option value="soft">Suave</option><option value="outline">Contornado</option><option value="elevated">Elevado</option>
+                    </select>
+                  </label>
+                  <label className="rounded-2xl border border-[var(--line)] bg-white p-3 text-sm font-bold">Estilo das categorias
+                    <select value={storefrontTheme.category_style} onChange={(e) => updateStorefrontTheme("category_style", e.target.value as StorefrontTheme["category_style"])} className="mt-2 block min-h-11 w-full rounded-lg border p-2 text-sm">
+                      <option value="underline">Sublinhado</option><option value="pill">Pílula</option>
+                    </select>
+                  </label>
+                  {([
+                    ["banner_show_text", "Mostrar textos do banner"],
+                    ["banner_show_action", "Mostrar ação do banner"],
+                    ["show_featured_section", "Seção de produtos em destaque"],
+                    ["show_promotion_discovery", "Divulgar promoções na vitrine"],
+                    ["show_benefits_discovery", "Divulgar benefícios na vitrine"],
+                  ] as const).map(([field, label]) => (
+                    <label key={field} className="flex min-h-11 items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-white p-3 text-sm font-bold">
+                      {label}<input type="checkbox" checked={storefrontTheme[field] === true} onChange={(e) => updateStorefrontTheme(field, e.target.checked)} className="h-4 w-4 accent-[var(--brand)]" />
+                    </label>
+                  ))}
+                </div>
+                <p className="mt-3 text-xs text-gray-500">Ocultar divulgação não desativa campanhas, pontos, cupons ou prêmios já conquistados. Produtos sem imagem aparecem sem espaço vazio.</p>
                 <div className="mt-5 grid gap-4 md:grid-cols-2">
                   <div className="rounded-2xl border border-[var(--line)] bg-white p-4">
                     <div className="flex items-center justify-between gap-3">
@@ -1386,94 +1438,7 @@ export default function SettingsPage() {
 
             <div className="rounded-[28px] border border-[var(--line)] bg-[#fcfaf7] p-5">
               <p className="text-xs font-bold uppercase tracking-[0.16em] text-gray-400">Preview da vitrine</p>
-              <div
-                className="mt-4 overflow-hidden rounded-[24px] border border-[var(--line)]"
-                style={{
-                  background: `linear-gradient(135deg, ${primaryColor} 0%, ${storefrontTheme.contrast_color} 100%)`,
-                }}
-              >
-                <div className="bg-black/15 px-4 pb-4 pt-4 text-white">
-                  <div className={`rounded-[22px] border border-white/15 bg-white/12 p-4 backdrop-blur-md ${storefrontTheme.hero_style === "split" ? "ml-auto max-w-[82%]" : "max-w-xl"}`}>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        {storefrontTheme.show_promo_badge && storefrontTheme.promo_text && (
-                          <span
-                            className="mb-2 inline-flex rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.12em]"
-                            style={{
-                              backgroundColor: "rgba(255,255,255,0.92)",
-                              color: storefrontTheme.contrast_color,
-                            }}
-                          >
-                            {storefrontTheme.promo_text || "Promo do dia"}
-                          </span>
-                        )}
-                        <h3 className="text-xl font-black leading-tight">
-                          {storefrontHeadline || name || "Sua loja no WhatsApp com cara profissional"}
-                        </h3>
-                        <p className="mt-2 text-sm leading-6 text-white/80">
-                          {storefrontSubheadline || "A capa da vitrine ajuda a destacar sua marca, sua promoção e sua proposta de valor."}
-                        </p>
-                      </div>
-                      <button className="rounded-full border border-white/20 bg-white/90 px-3 py-1.5 text-[11px] font-bold text-gray-800">Minha conta</button>
-                    </div>
-                  </div>
-                </div>
-                <div className="bg-[#fffdfa] p-4">
-                  <div className="-mt-4 mb-3 flex items-end gap-3">
-                    {storefrontTheme.show_logo && (
-                      <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-[18px] border-[3px] border-white bg-white shadow-[0_10px_24px_rgba(17,16,15,0.12)]">
-                        {logoUrl ? <img src={logoUrl} className="h-full w-full object-cover" /> : <div className="h-full w-full" style={{ backgroundColor: primaryColor }} />}
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1 pb-1">
-                      <p className="truncate text-base font-black text-gray-950">{name || "Sua loja"}</p>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-medium text-gray-500">
-                        {storefrontTheme.show_reviews && <span>5,0</span>}
-                        <span>30-45 min</span>
-                        <span className="text-emerald-700">Aberto</span>
-                        {storefrontTheme.show_featured_badge && storefrontTheme.highlight_badge && (
-                          <span
-                            className="inline-flex rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-[0.08em]"
-                            style={{
-                              backgroundColor: hexToRgba(storefrontTheme.contrast_color, 0.14),
-                              color: storefrontTheme.contrast_color,
-                            }}
-                          >
-                            {storefrontTheme.highlight_badge}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mb-3 flex gap-2 overflow-hidden">
-                    <span
-                      className={`text-xs font-bold ${storefrontTheme.category_style === "pill" ? "rounded-full px-3 py-2" : "border-b-2 px-1 pb-2"}`}
-                      style={
-                        storefrontTheme.category_style === "pill"
-                          ? { backgroundColor: hexToRgba(primaryColor, 0.14), color: primaryColor }
-                          : { borderColor: primaryColor, color: primaryColor }
-                      }
-                    >
-                      Espetos
-                    </span>
-                    <span className={`text-xs font-bold text-gray-500 ${storefrontTheme.category_style === "pill" ? "rounded-full border border-gray-200 bg-white px-3 py-2" : "px-1 pb-2"}`}>Combos</span>
-                  </div>
-                  <div className={`grid gap-3 ${storefrontTheme.catalog_layout === "grid" ? "md:grid-cols-2" : "grid-cols-1"}`}>
-                    <div className={`rounded-2xl bg-white p-4 ${storefrontTheme.card_style === "outline" ? "border-2 border-gray-200" : storefrontTheme.card_style === "elevated" ? "shadow-[0_18px_32px_rgba(17,16,15,0.12)]" : "shadow-sm"}`}>
-                      <div className={`${storefrontTheme.catalog_layout === "grid" ? "h-24" : "h-14"} rounded-xl bg-[#f3ede5]`} />
-                      <p className="mt-3 font-bold text-gray-900">Espeto especial da casa</p>
-                      <p className="mt-1 text-sm text-gray-500">Com farofa, molho verde e acompanhamentos.</p>
-                      <p className="mt-3 text-sm font-black text-gray-950">R$ 18,90</p>
-                    </div>
-                    <div className={`rounded-2xl bg-white p-4 ${storefrontTheme.card_style === "outline" ? "border-2 border-gray-200" : storefrontTheme.card_style === "elevated" ? "shadow-[0_18px_32px_rgba(17,16,15,0.12)]" : "shadow-sm"}`}>
-                      <div className={`${storefrontTheme.catalog_layout === "grid" ? "h-24" : "h-14"} rounded-xl bg-[#f3ede5]`} />
-                      <p className="mt-3 font-bold text-gray-900">Combo promocional</p>
-                      <p className="mt-1 text-sm text-gray-500">Pedido rápido para destacar conversão e ticket médio.</p>
-                      <p className="mt-3 text-sm font-black text-gray-950">R$ 29,90</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <StorefrontCustomizationPreview theme={storefrontTheme} name={name} primaryColor={primaryColor} logoUrl={logoUrl} banners={banners} headline={storefrontHeadline} subheadline={storefrontSubheadline} products={storefrontProducts} categories={storefrontCategories} />
             </div>
           </div>
         </CollapsibleSection>

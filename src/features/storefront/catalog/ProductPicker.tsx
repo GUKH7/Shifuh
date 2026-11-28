@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, MessageSquareText, Minus, Plus, ShoppingBag, X } from "lucide-react";
+import { Check, ChevronDown, MessageSquareText, Minus, Plus, X } from "lucide-react";
 import { formatMoney } from "./format";
 import { getAddonGroupDisplayTitle, getAddonGroupLimits, getAddonSelectionInstruction } from "./product-options";
 import { ProductImage } from "./ProductImage";
@@ -88,20 +88,16 @@ export function ProductPicker({
         </button>
 
         <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-smooth">
-          <div className={`relative flex items-center justify-center bg-white px-4 py-3 sm:h-72 sm:px-6 sm:py-4 ${product.image_url ? "h-48" : "h-28"}`}>
-            {product.image_url ? (
+          {product.image_url && (
+            <div data-product-detail-photo className="relative flex h-48 items-center justify-center bg-white px-4 py-3 sm:h-72 sm:px-6 sm:py-4">
               <div className="relative size-40 shrink-0 overflow-hidden rounded-2xl sm:size-64">
                 <ProductImage src={product.image_url} alt={product.name} sizes="(max-width: 640px) 160px, 256px" />
               </div>
-            ) : (
-              <div className="flex h-full w-full items-center justify-center text-gray-300">
-                <ShoppingBag size={42} />
-              </div>
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="px-4 py-5 sm:p-6">
-            <h2 id="product-picker-title" className="text-2xl font-black text-gray-950 sm:text-3xl">{product.name}</h2>
+            <h2 id="product-picker-title" className="pr-12 text-2xl font-black text-gray-950 sm:text-3xl">{product.name}</h2>
             <p className="mt-2 text-sm leading-6 text-[var(--muted)]">{product.description}</p>
             <button
               type="button"
