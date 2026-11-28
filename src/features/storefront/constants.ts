@@ -39,7 +39,7 @@ export function normalizeStorefrontTheme(value: unknown): StorefrontTheme {
   const raw = value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown> : {};
   const merged = { ...DEFAULT_STOREFRONT_THEME, ...raw } as StorefrontTheme;
-  const choice = <T extends string>(input: unknown, allowed: readonly T[], fallback: T): T =>
+  const choice = <const T extends string>(input: unknown, allowed: readonly T[], fallback: T): T =>
     allowed.includes(input as T) ? input as T : fallback;
   const color = (input: unknown, fallback: string) =>
     typeof input === "string" && /^#[0-9a-f]{6}$/i.test(input) ? input : fallback;
