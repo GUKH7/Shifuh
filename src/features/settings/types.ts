@@ -12,21 +12,7 @@ export interface WorkHour {
   close_time: string;
 }
 
-export interface StorefrontTheme {
-  hero_style: "banner" | "split" | "spotlight";
-  catalog_layout: "grid" | "list";
-  card_style: "soft" | "outline" | "elevated";
-  contrast_color: string;
-  show_logo: boolean;
-  show_reviews: boolean;
-  show_banners: boolean;
-  show_featured_badge: boolean;
-  show_promo_badge: boolean;
-  category_style: "underline" | "pill";
-  highlight_badge: string;
-  promo_text: string;
-  banner_product_links: Record<string, string>;
-}
+export type { StorefrontTheme } from "../storefront/types";
 
 export interface IfoodIntegrationState {
   merchantId: string;

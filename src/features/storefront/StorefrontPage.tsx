@@ -19,6 +19,8 @@ import {
   ChevronRight,
   Phone,
   UserRound,
+  Gift,
+  Utensils,
 } from "lucide-react";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import Image from "next/image";
@@ -27,7 +29,7 @@ import { CheckoutDrawer } from "@/features/storefront/CheckoutDrawer";
 import { ProductPicker } from "@/features/storefront/ProductPicker";
 import { ProductImage } from "@/features/storefront/ProductImage";
 import { EMPTY_ADDRESS } from "@/features/storefront/constants";
-import { formatMoney, getContrastTextColor, hexToRgba } from "@/features/storefront/format";
+import { formatMoney, getContrastTextColor, getReadableBrandColor, hexToRgba } from "@/features/storefront/format";
 import {
   filterAvailableStorefrontProducts,
   getBestSellerProductId,
@@ -43,6 +45,8 @@ import {
 import type { CheckoutStep, DeliveryInfo, FulfillmentType, OrderResponse } from "@/features/storefront/types";
 import { useCart } from "@/features/storefront/use-cart";
 import { useStorefront } from "@/features/storefront/use-storefront";
+import StorefrontBridges from "@/features/storefront/StorefrontBridges";
+import StorefrontPromotionDiscoveryBridge, { useStorefrontPromotions } from "@/features/storefront/StorefrontPromotionDiscoveryBridge";
 import { useCheckoutAnalytics } from "@/features/storefront/use-checkout-analytics";
 import { useCheckoutRewards } from "@/features/storefront/use-checkout-rewards";
 import {
@@ -63,6 +67,7 @@ export default function StorePage() {
   const router = useRouter();
   const slug = Array.isArray(params.slug) ? params.slug[0] : params.slug;
   const { showToast } = useToast();
+  const promotions = useStorefrontPromotions(slug || "");
   const [usingSavedAddress, setUsingSavedAddress] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [menuSearch, setMenuSearch] = useState("");
@@ -621,7 +626,14 @@ export default function StorePage() {
   };
 
   const contrastColor = storefrontTheme.contrast_color || "#1f2937";
-  const pageBackground = "#f5f6f7";
+  const pageBackground = storefrontTheme.background_color || "#f5f6f7";
+  const readableBrandColor = getReadableBrandColor(primaryColor);
+  const visiblePromotions = promotions.filter((promotion) => promotion.kind === "loyalty" ? storefrontTheme.show_benefits_discovery !== false : storefrontTheme.show_promotion_discovery !== false);
+  const showBenefitsNavigation = storefrontTheme.show_benefits_discovery !== false && promotions.some((promotion) => promotion.kind === "loyalty" || promotion.kind === "wheel");
+  const openAccountPath = (path: string) => {
+    const destination = `${path}?returnUrl=${encodeURIComponent(pathname)}`;
+    router.push(currentUser ? destination : `/auth?returnUrl=${encodeURIComponent(destination)}`);
+  };
   const brandTextColor = getContrastTextColor(primaryColor || "#ff5a1f");
   const heroBackground = `linear-gradient(135deg, ${primaryColor || "#ff5a1f"} 0%, ${contrastColor} 100%)`;
   const heroTitle =
@@ -630,8 +642,8 @@ export default function StorePage() {
     storefrontSubheadline ||
     restaurant?.description ||
     "Monte seu pedido, personalize os itens e finalize direto com a loja.";
-  const showHeroHeadline = !storefrontTheme.show_logo;
-  const showHeroSupportText = showHeroHeadline || storefrontTheme.hero_style === "spotlight";
+  const showHeroHeadline = storefrontTheme.banner_show_text !== false && (Boolean(storefrontHeadline.trim()) || !storefrontTheme.show_logo);
+  const showHeroSupportText = storefrontTheme.banner_show_text !== false && (Boolean(storefrontSubheadline.trim()) || showHeroHeadline || storefrontTheme.hero_style === "spotlight");
   const cardTone =
     storefrontTheme.card_style === "outline"
       ? "border-2 border-[var(--line)] bg-white shadow-none"
@@ -645,7 +657,7 @@ export default function StorePage() {
   const usesHeroBanner =
     storefrontTheme.show_banners && (banners.length > 0 || Boolean(restaurant?.image_url));
   const currentBannerUrl = banners[currentBanner] || "";
-  const currentBannerProductId = currentBannerUrl
+  const currentBannerProductId = storefrontTheme.show_banners && storefrontTheme.banner_show_action !== false && currentBannerUrl
     ? storefrontTheme.banner_product_links?.[currentBannerUrl] || ""
     : "";
   const availableProducts = filterAvailableStorefrontProducts(products);
@@ -726,6 +738,8 @@ export default function StorePage() {
   const customerCategoryIds = new Set(customerCategories.map((category) => category.id));
   const customerProducts = availableProducts.filter((product) => customerCategoryIds.has(product.category_id));
   const bestSellerProductId = getBestSellerProductId(customerProducts);
+  const featuredItems = customerProducts.filter((product) => product.id === bestSellerProductId || (storefrontTheme.show_promotion_discovery !== false && product.is_promotional)).slice(0, 4);
+  const bannerCategory = !menuSearch && storefrontTheme.banner_show_action !== false && customerCategories.find((category) => category.id === storefrontTheme.banner_category_id);
   const visibleProducts = customerProducts.filter((product) => productMatchesSearch(product, menuSearch));
   const displayedCategories = customerCategories.filter((category) =>
     visibleProducts.some((product) => product.category_id === category.id),
@@ -831,10 +845,12 @@ export default function StorePage() {
   }
 
   return (
-    <div className="min-h-screen w-full min-w-0 overflow-x-clip pb-28 text-gray-950" style={{ backgroundColor: pageBackground }}>
+    <div data-consumer-experience="2.1" className="min-h-screen w-full min-w-0 overflow-x-clip pb-28 text-gray-950" style={{ backgroundColor: pageBackground }}>
+      <StorefrontBridges showBenefits={storefrontTheme.show_benefits_discovery !== false}/>
       <section className="bg-white">
         <div className="mx-auto w-full max-w-5xl px-0 pb-3 sm:px-4 sm:pb-5">
-          <div className="relative overflow-hidden rounded-b-[18px] sm:rounded-[28px]">
+          {storefrontTheme.show_banners && (
+          <div data-storefront-hero data-banner-size={storefrontTheme.banner_size || "auto"} className="relative overflow-hidden rounded-b-[18px] sm:rounded-[28px]">
             <div
               className={`relative bg-gray-200 ${heroHeightClass}`}
               onTouchStart={handleBannerTouchStart}
@@ -898,6 +914,9 @@ export default function StorePage() {
                 </p>
               )}
             </div>
+            {!currentBannerProduct && bannerCategory && (
+              <button type="button" className="absolute right-3 top-3 z-30 min-h-11 rounded-full bg-white px-4 text-xs font-bold text-gray-900 shadow-sm" onClick={() => navigateToCategory(bannerCategory.id)}>Ver categoria <ArrowRight size={14} className="inline"/></button>
+            )}
             {hasBannerCarousel && (
               <>
                 <button
@@ -938,8 +957,9 @@ export default function StorePage() {
             )}
             </div>
           </div>
+          )}
 
-          <div className="-mt-1 relative z-10 px-3 sm:mt-0 sm:px-0">
+          <div data-storefront-identity className={storefrontTheme.show_banners && storefrontTheme.show_logo ? "-mt-1 relative z-10 px-3 sm:mt-0 sm:px-0" : "relative z-10 px-4 py-3"}>
             <div className="flex min-w-0 items-end gap-3 sm:gap-5">
               {storefrontTheme.show_logo && (
                 <div className="relative flex h-16 w-16 flex-shrink-0 items-center justify-center overflow-hidden rounded-[18px] border-[3px] border-white bg-white shadow-[0_10px_24px_rgba(17,16,15,0.14)] sm:h-20 sm:w-20 sm:rounded-[18px] sm:border-4">
@@ -1041,6 +1061,7 @@ export default function StorePage() {
         </div>
       </section>
 
+      <StorefrontPromotionDiscoveryBridge promotions={visiblePromotions} color={readableBrandColor}/>
       <div data-catalog-nav className="sticky top-0 z-30 w-full min-w-0 overflow-hidden border-b border-gray-200 bg-white transition-[padding,box-shadow] duration-200">
         <div className={`mx-auto w-full min-w-0 max-w-5xl px-2.5 transition-all duration-200 sm:px-6 ${isCatalogNavCompact ? "py-1 shadow-[0_5px_16px_rgba(17,16,15,0.05)]" : "py-2"}`}>
           <div className={`flex items-center gap-2 rounded-xl border border-gray-200 bg-[#f7f7f7] px-3 transition-all duration-200 sm:gap-2.5 sm:px-3.5 ${isCatalogNavCompact ? "mb-1 h-11" : "mb-2 h-11 sm:mb-2.5"}`}>
@@ -1074,7 +1095,7 @@ export default function StorePage() {
                 }`}
                 style={
                   activeCategory === category.id
-                    ? { backgroundColor: hexToRgba(primaryColor || "#ff5a1f", 0.14), color: primaryColor }
+                    ? { backgroundColor: storefrontTheme.category_style === "pill" ? primaryColor : "#ffffff", color: storefrontTheme.category_style === "pill" ? brandTextColor : readableBrandColor, borderBottomColor: readableBrandColor }
                     : undefined
                 }
               >
@@ -1100,6 +1121,17 @@ export default function StorePage() {
               </div>
             )}
 
+            {!menuSearch && storefrontTheme.show_featured_section && featuredItems.length > 0 && (
+              <section aria-label="Produtos em destaque" className="rounded-2xl bg-white p-3">
+                <h2 className="mb-3 text-lg font-black">Destaques da casa</h2>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {featuredItems.map((product) => <button type="button" key={product.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-gray-100 p-3 text-left" onClick={() => openProduct(product)} aria-label={`Ver destaque: ${product.name}`}>
+                    {product.image_url && <div data-featured-photo className="relative size-16 shrink-0 overflow-hidden rounded-lg"><ProductImage src={product.image_url} alt={product.name} sizes="64px"/></div>}
+                    <span className="min-w-0 flex-1"><span className="block break-words text-sm font-bold">{product.name}</span><span className="text-sm font-bold" style={{color:readableBrandColor}}>{formatMoney(product.price)}</span></span><Plus size={19} style={{color:readableBrandColor}}/>
+                  </button>)}
+                </div>
+              </section>
+            )}
             {displayedCategories.map((category) => {
               const categoryProducts = visibleProducts.filter((product) => product.category_id === category.id);
               if (categoryProducts.length === 0) return null;
@@ -1111,7 +1143,7 @@ export default function StorePage() {
                     <p className="mt-0.5 text-[10px] font-medium text-gray-500 sm:text-[11px]">{categoryProducts.length} {categoryProducts.length === 1 ? "item" : "itens"}</p>
                   </div>
 
-                  <div
+                  <div data-catalog-layout={storefrontTheme.catalog_layout}
                     className={
                       storefrontTheme.catalog_layout === "list"
                         ? "space-y-2.5"
@@ -1132,7 +1164,7 @@ export default function StorePage() {
                           onClick={() => product.is_active && openProduct(product)}
                           disabled={!product.is_active}
                           className={`group relative text-left transition-all ${product.is_active ? "hover:-translate-y-0.5" : "cursor-not-allowed"} ${
-                            storefrontTheme.catalog_layout === "list"
+                            storefrontTheme.catalog_layout !== "grid"
                               ? "flex w-full min-w-0 gap-3 overflow-hidden rounded-2xl border border-white/80 bg-white px-4 py-4 shadow-[0_5px_18px_rgba(17,16,15,0.05)] hover:bg-[#fffdfa] min-[380px]:gap-4 sm:px-5 sm:py-5"
                               : `flex w-full min-w-0 gap-3 overflow-hidden rounded-2xl px-4 py-4 hover:bg-[#fffdfa] min-[380px]:gap-4 sm:block sm:rounded-[20px] sm:p-3 ${cardTone}`
                           }`}
@@ -1140,7 +1172,7 @@ export default function StorePage() {
                           <div className={`min-w-0 flex-1 ${product.is_active ? "" : "opacity-55"}`}>
                             <div className="mb-2 flex flex-wrap gap-1.5">
                               {!product.is_active && <span className="rounded-md bg-gray-200 px-2 py-1 text-[9px] font-black uppercase text-gray-600">Indisponível</span>}
-                              {product.is_promotional && <span className="rounded-md bg-rose-50 px-2 py-1 text-[9px] font-black uppercase text-rose-700">Promoção</span>}
+                              {storefrontTheme.show_promotion_discovery !== false && product.is_promotional && <span className="rounded-md bg-rose-50 px-2 py-1 text-[9px] font-black uppercase text-rose-700">Promoção</span>}
                               {product.is_vegetarian && <span className="rounded-md bg-emerald-50 px-2 py-1 text-[9px] font-black uppercase text-emerald-700">Vegetariano</span>}
                               {product.id === bestSellerProductId && <span className="rounded-md bg-amber-50 px-2 py-1 text-[9px] font-black uppercase text-amber-800">Mais pedido</span>}
                             </div>
@@ -1151,11 +1183,12 @@ export default function StorePage() {
                             )}
                             <div className="mt-3 flex flex-wrap items-baseline gap-x-1 gap-y-0.5">
                               {hasPaidAddons && <span className="text-[10px] font-bold leading-none text-gray-400">A partir de</span>}
-                              <span className="text-[15px] font-black text-gray-950">{formatMoney(product.price)}</span>
+                              <span className="text-[15px] font-black" style={{color:readableBrandColor}}>{formatMoney(product.price)}</span>
+                              <span data-product-noimage-action aria-hidden="true" className="ml-auto hidden size-11 items-center justify-center rounded-full" style={{backgroundColor:hexToRgba(primaryColor,0.12),color:readableBrandColor}}><Plus size={20}/></span>
                             </div>
                           </div>
-                          <div className={`relative overflow-hidden rounded-xl ${
-                            storefrontTheme.catalog_layout === "list"
+                          {product.image_url && <div data-product-photo className={`relative overflow-hidden rounded-xl ${
+                            storefrontTheme.catalog_layout !== "grid"
                               ? "aspect-square w-[clamp(112px,36vw,132px)] self-start flex-shrink-0 sm:w-36"
                               : "aspect-square w-[clamp(112px,36vw,132px)] self-start flex-shrink-0 sm:mt-3 sm:w-full"
                           }`}>
@@ -1168,7 +1201,7 @@ export default function StorePage() {
                               <span className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-white shadow-[0_4px_12px_rgba(17,16,15,0.14)]" style={{ color: primaryColor }}><Plus size={17} /></span>
                             )}
                             {!product.is_active && <div className="absolute inset-0 bg-white/45" />}
-                          </div>
+                          </div>}
                         </button>
                       );
                     })}
@@ -1250,10 +1283,10 @@ export default function StorePage() {
         </div>
       </main>
 
-      {cart.length > 0 && !isCartOpen && (
+      {!isCartOpen && !selectedProduct && (
         <div className="fixed bottom-0 left-0 right-0 z-40 px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-2 sm:bottom-4 sm:px-6 sm:pb-0 lg:hidden">
           <div className="mx-auto max-w-3xl">
-            <button
+            {cart.length > 0 && <button
               onClick={() => {
                 setStep("cart");
                 setIsCartOpen(true);
@@ -1275,7 +1308,13 @@ export default function StorePage() {
                   Ver pedido <ArrowRight size={15} />
                 </span>
               </div>
-            </button>
+            </button>}
+            <nav data-consumer-nav aria-label="Navegação do consumidor" className="mt-2 flex items-stretch justify-around gap-1 rounded-2xl border border-gray-200 bg-white p-1 shadow-sm">
+              <button type="button" aria-current="page" className="flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-bold" style={{backgroundColor:hexToRgba(primaryColor,0.12),color:readableBrandColor}} onClick={() => window.scrollTo({top:0,behavior:"smooth"})}><Utensils size={19}/>Cardápio</button>
+              {showBenefitsNavigation && <button type="button" className="flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-bold text-gray-700" onClick={() => openAccountPath("/minha-conta/fidelidade")}><Gift size={19}/>Benefícios</button>}
+              <button type="button" className="flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-bold text-gray-700" onClick={() => {setStep("cart");setIsCartOpen(true)}}><ShoppingBag size={19}/>Sacola{cartQuantity > 0 ? ` (${cartQuantity})` : ""}</button>
+              <button type="button" className="flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-bold text-gray-700" onClick={() => openAccountPath("/minha-conta")}><UserRound size={19}/>Conta</button>
+            </nav>
           </div>
         </div>
       )}

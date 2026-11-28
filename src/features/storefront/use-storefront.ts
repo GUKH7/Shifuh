@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createBrowserClient } from "@supabase/ssr";
 import { getCoordinates } from "@/lib/geo";
-import { DEFAULT_STOREFRONT_THEME } from "./constants";
+import { normalizeStorefrontTheme } from "./constants";
 import { filterAvailableStorefrontProducts } from "./catalog-navigation";
 import { useStorefrontInitialData } from "./StorefrontInitialDataProvider";
 import type { Product, StorefrontTheme } from "./types";
@@ -37,10 +37,7 @@ export function useStorefront({ slug, onCustomerLoaded, onMissingStore }: UseSto
   const [storefrontSubheadline, setStorefrontSubheadline] = useState(
     initialStorefront?.storefrontSubheadline ?? "",
   );
-  const [storefrontTheme, setStorefrontTheme] = useState<StorefrontTheme>({
-    ...DEFAULT_STOREFRONT_THEME,
-    ...(initialStorefront?.storefrontTheme ?? {}),
-  });
+  const [storefrontTheme, setStorefrontTheme] = useState<StorefrontTheme>(() => normalizeStorefrontTheme(initialStorefront?.storefrontTheme));
   const [categories, setCategories] = useState<any[]>(initialStorefront?.categories ?? []);
   const [products, setProducts] = useState<Product[]>(
     filterAvailableStorefrontProducts(initialStorefront?.products ?? []),
@@ -130,15 +127,10 @@ export function useStorefront({ slug, onCustomerLoaded, onMissingStore }: UseSto
       setRestaurant(resto);
       if (resto.delivery_tiers) setDeliveryTiers(resto.delivery_tiers as any[]);
       if (resto.primary_color) setPrimaryColor(resto.primary_color);
-      if (resto.banners && Array.isArray(resto.banners) && resto.banners.length > 0) {
-        setBanners(resto.banners as string[]);
-      }
+      setBanners(Array.isArray(resto.banners) ? resto.banners.filter((item: unknown): item is string => typeof item === "string" && item.length > 0) : []);
       setStorefrontHeadline(resto.storefront_headline || "");
       setStorefrontSubheadline(resto.storefront_subheadline || "");
-      setStorefrontTheme({
-        ...DEFAULT_STOREFRONT_THEME,
-        ...((resto.storefront_theme || {}) as Partial<StorefrontTheme>),
-      });
+      setStorefrontTheme(normalizeStorefrontTheme(resto.storefront_theme));
 
       if (resto.latitude && resto.longitude) {
         setRestoCoords({
@@ -218,14 +210,14 @@ export function useStorefront({ slug, onCustomerLoaded, onMissingStore }: UseSto
   }, [banners.length]);
 
   useEffect(() => {
-    if (banners.length <= 1) return;
+    if (!storefrontTheme.show_banners || banners.length <= 1) return;
 
     const timer = window.setInterval(() => {
       setCurrentBanner((current) => (current + 1) % banners.length);
     }, 5000);
 
     return () => window.clearInterval(timer);
-  }, [banners.length]);
+  }, [banners.length, storefrontTheme.show_banners]);
 
   return {
     supabase,
