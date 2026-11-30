@@ -3,7 +3,9 @@ import { assertIfoodMerchantBinding } from "@/lib/ifood/merchant-isolation";
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import { syncIfoodOrdersWithResilience } from "@/lib/ifood/order-sync-resilience";
-import { IfoodApiError } from "@/lib/ifood/orders";
+import { IfoodApiError, readyToPickupIfoodOrder, dispatchIfoodOrder } from "@/lib/ifood/orders";
+import { randomUUID } from "node:crypto";
+import { claimPilotPolling, finishPilotPolling, advancePilotCommands, retryDelay } from "@/lib/ifood/pilot-persistence";
 import { createIfoodCronBudget } from "@/lib/ifood/cron-budget";
 import { withIfoodSqlSignal } from "@/lib/ifood/sql-abort";
 import {
@@ -71,14 +73,26 @@ export async function GET(request: Request) {
           return { restaurantId: integration.restaurant_id, ok: false,
             durationMs: 0, error: "Orçamento do cron insuficiente; integração adiada." };
         }
+        const token = randomUUID();
+        let claimed = false;
+        let cooldown = 0;
         try {
           await assertIfoodMerchantBinding(admin, integration.restaurant_id, integration.merchant_id, "bound", budget.signal);
+          if (official) {
+            claimed = await claimPilotPolling(admin, { restaurantId: integration.restaurant_id, merchantId: integration.merchant_id }, token);
+            if (!claimed) return { restaurantId: integration.restaurant_id, ok: true, skipped: "busy_or_cooldown", retryAfterSeconds: 30 };
+          }
           const summary = await syncIfoodOrdersWithResilience({
             restaurantId: integration.restaurant_id,
             merchantId: integration.merchant_id,
+            ...(official ? { maxAttempts: 1 } : {}),
             source: "cron",
             signal: budget.signal,
           });
+          cooldown = Math.max(summary.upstreamRetryAfterMs || 0, summary.replay?.maxRetryAfterMs || 0);
+          if (official && cooldown === 0 && summary.pendingEvents === 0 && (summary.queueHealth?.deadLettered ?? 0) === 0 && pilotAllows("dispatch", integration.restaurant_id, integration.merchant_id)) {
+            await advancePilotCommands(admin, { restaurantId: integration.restaurant_id, merchantId: integration.merchant_id }, { ready: readyToPickupIfoodOrder, dispatch: dispatchIfoodOrder }, budget.signal, budget.canStart, randomUUID);
+          }
           if (summary.queueHealth?.deadLettered ||
               (summary.queueHealth?.pending ?? 0) > 10) {
             console.warn(JSON.stringify({
@@ -98,6 +112,7 @@ export async function GET(request: Request) {
             summary,
           };
         } catch (syncError) {
+          cooldown = Math.max(cooldown, retryDelay(syncError), 30_000);
           console.error(
             `Falha isolada no cron resiliente da loja ${integration.restaurant_id}:`,
             syncError,
@@ -115,6 +130,12 @@ export async function GET(request: Request) {
                 ? Math.ceil(syncError.retryAfterMs / 1_000)
                 : null,
           };
+        } finally {
+          if (claimed) {
+            // Finish outside the aborted provider signal; token fences stale workers.
+            // On ambiguous DB response the reservation is not explicitly reclaimed.
+            await finishPilotPolling(admin, { restaurantId: integration.restaurant_id, merchantId: integration.merchant_id }, token, cooldown);
+          }
         }
       }),
     );

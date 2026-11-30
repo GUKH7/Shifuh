@@ -14,6 +14,7 @@
 --     timeout_milliseconds := 65000
 --   );
 -- $job$);
--- BEFORE any approved activation: verify a distributed polling single-flight lease
--- AND Retry-After cooldown persistence; pg_net submission is async and cron alone
--- does not serialize Vercel requests. Until then DO NOT enable this schedule.
+-- Persistence implementation: ifood-pilot-persistence-local.sql (review only).
+-- pg_net submission is asynchronous; distributed lease and cooldown must be
+-- validated in local Postgres with concurrent workers before activation.
+-- Until full gates, old worker fence and explicit approval: DO NOT enable.

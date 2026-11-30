@@ -1,6 +1,7 @@
 import { isIfoodOrdersOnly, isIfoodCutoverPaused, pilotAllows } from "@/lib/ifood/capabilities";
 import { assertIfoodMerchantBinding, IfoodMerchantConflictError } from "@/lib/ifood/merchant-isolation";
 import { NextResponse } from "next/server";
+import { requestPilotCommand } from "@/lib/ifood/pilot-persistence";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import {
   confirmIfoodOrder,
@@ -122,10 +123,14 @@ export async function POST(request: Request) {
       if ((action === "dispatch" || action === "ready_to_pickup") && !pilotAllows("dispatch", order.restaurant_id, integration.merchant_id)) {
         return NextResponse.json({ error: "Despacho oficial ainda não liberado." }, { status: 403 });
       }
-      // Do not expose legacy optimistic mutations in the pilot. Reconcile the Windows
-      // implementation and a persistent command journal before enabling either action.
-      if (action === "confirm" || action === "dispatch" || action === "ready_to_pickup") {
-        return NextResponse.json({ error: "Ação oficial aguarda reconciliação durável do piloto." }, { status: 409 });
+      if (action === "confirm") {
+        return NextResponse.json({ error: "Aceite pelo Shifuh ainda aguarda a fase de transferência." }, { status: 409 });
+      }
+      if (action === "dispatch" || action === "ready_to_pickup") {
+        const state = await requestPilotCommand(admin, { restaurantId: order.restaurant_id, merchantId: integration.merchant_id }, order.id, ifoodOrderId, action === "dispatch");
+        if (state === "blocked") return NextResponse.json({ error: "Entrega própria e aceite confirmado são obrigatórios." }, { status: 409 });
+        if (state !== "pending" && state !== "observed") throw new Error("Resultado inesperado da fila iFood.");
+        return NextResponse.json({ ok: true, pending: state === "pending" }, { status: state === "pending" ? 202 : 200 });
       }
     }
 

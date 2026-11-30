@@ -238,15 +238,17 @@ export async function confirmIfoodOrder(orderId: string) {
   });
 }
 
-export async function dispatchIfoodOrder(orderId: string) {
+export async function dispatchIfoodOrder(orderId: string, signal?: AbortSignal) {
   return ifoodOrderRequest<null>(`/order/v1.0/orders/${orderId}/dispatch`, {
     method: "POST",
+    signal,
   });
 }
 
-export async function readyToPickupIfoodOrder(orderId: string) {
+export async function readyToPickupIfoodOrder(orderId: string, signal?: AbortSignal) {
   return ifoodOrderRequest<null>(`/order/v1.0/orders/${orderId}/readyToPickup`, {
     method: "POST",
+    signal,
   });
 }
 

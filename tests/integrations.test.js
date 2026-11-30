@@ -220,6 +220,9 @@ function loadRoute(filePath, state, aliases = {}) {
       return child.exports;
     }
 
+    if (request === "@/lib/ifood/pilot-persistence") {
+      return { requestPilotCommand: async (...args) => { (state.pilotRequests ||= []).push(args.slice(1)); return state.pilotResult || "blocked"; } };
+    }
     if (request === "next/server") {
       return { NextResponse: { json: (body, init) => Response.json(body, init) } };
     }
@@ -662,7 +665,7 @@ test("Order/Events: manual polling remains disabled even with an enabled binding
   } finally {if(old===undefined) delete process.env.IFOOD_ORDERS_ONLY;else process.env.IFOOD_ORDERS_ONLY=old;}
 });
 
-test("official pilot blocks legacy confirm, ready and dispatch with no writes or provider calls", async () => {
+test("official pilot queues dispatch separately and blocks legacy provider mutations", async () => {
   const keys = ["IFOOD_ORDERS_ONLY","IFOOD_CUTOVER_PAUSED","IFOOD_PILOT_RESTAURANT_ID","IFOOD_PILOT_MERCHANT_ID","IFOOD_PILOT_RECEIVE_ENABLED","IFOOD_PILOT_ACCEPT_ENABLED","IFOOD_PILOT_DISPATCH_ENABLED"];
   const old = Object.fromEntries(keys.map(key=>[key,process.env[key]]));
   Object.assign(process.env,{IFOOD_ORDERS_ONLY:"true",IFOOD_CUTOVER_PAUSED:"false",IFOOD_PILOT_RESTAURANT_ID:"restaurant-1",IFOOD_PILOT_MERCHANT_ID:"merchant-1",IFOOD_PILOT_RECEIVE_ENABLED:"true",IFOOD_PILOT_ACCEPT_ENABLED:"false",IFOOD_PILOT_DISPATCH_ENABLED:"false"});
@@ -675,7 +678,10 @@ test("official pilot blocks legacy confirm, ready and dispatch with no writes or
     }});
     for (const action of ["confirm","dispatch","ready_to_pickup"]) assert.equal((await POST(jsonRequest({orderId:"order-1",action}))).status,403);
     process.env.IFOOD_PILOT_DISPATCH_ENABLED="true";
-    assert.equal((await POST(jsonRequest({orderId:"order-1",action:"dispatch"}))).status,409);
+    state.pilotResult="pending";
+    assert.equal((await POST(jsonRequest({orderId:"order-1",action:"dispatch"}))).status,202);
+    assert.equal(state.pilotRequests.length,1);
+    assert.equal(state.pilotRequests[0][3],true);
     assert.equal((await POST(jsonRequest({orderId:"order-1",action:"confirm"}))).status,403);
     process.env.IFOOD_PILOT_ACCEPT_ENABLED="true";
     assert.equal((await POST(jsonRequest({orderId:"order-1",action:"confirm"}))).status,409);
