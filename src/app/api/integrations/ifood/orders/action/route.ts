@@ -1,5 +1,4 @@
-import { isIfoodOrdersOnly, isIfoodCutoverPaused } from "@/lib/ifood/capabilities";
-import { pilotAllows } from "@/lib/ifood/pilot-policy";
+import { isIfoodOrdersOnly, isIfoodCutoverPaused, pilotAllows } from "@/lib/ifood/capabilities";
 import { assertIfoodMerchantBinding, IfoodMerchantConflictError } from "@/lib/ifood/merchant-isolation";
 import { NextResponse } from "next/server";
 import { createAdminClient, createClient } from "@/lib/supabase/server";

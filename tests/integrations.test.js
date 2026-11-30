@@ -645,7 +645,7 @@ test("Order/Events: OAuth diagnosis never calls Catalog or claims a new merchant
   } finally {if(old===undefined) delete process.env.IFOOD_ORDERS_ONLY;else process.env.IFOOD_ORDERS_ONLY=old;}
 });
 
-test("Order/Events: manual polling never enables a suspended binding", async () => {
+test("Order/Events: manual polling remains disabled even with an enabled binding", async () => {
   const old = process.env.IFOOD_ORDERS_ONLY;
   process.env.IFOOD_ORDERS_ONLY="true";
   try {
@@ -658,6 +658,29 @@ test("Order/Events: manual polling never enables a suspended binding", async () 
     assert.equal(paused.status,409);assert.equal(calls,0);
     state.integration.order_sync_enabled=true;
     const active=await POST(jsonRequest({restaurantId:"restaurant-1"}));
-    assert.equal(active.status,200);assert.equal(calls,1);assert.equal(state.integrationUpdates.length,0);
+    assert.equal(active.status,409);assert.equal(calls,0);assert.equal(state.integrationUpdates.length,0);
   } finally {if(old===undefined) delete process.env.IFOOD_ORDERS_ONLY;else process.env.IFOOD_ORDERS_ONLY=old;}
+});
+
+test("official pilot blocks legacy confirm, ready and dispatch with no writes or provider calls", async () => {
+  const keys = ["IFOOD_ORDERS_ONLY","IFOOD_CUTOVER_PAUSED","IFOOD_PILOT_RESTAURANT_ID","IFOOD_PILOT_MERCHANT_ID","IFOOD_PILOT_RECEIVE_ENABLED","IFOOD_PILOT_ACCEPT_ENABLED","IFOOD_PILOT_DISPATCH_ENABLED"];
+  const old = Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+  Object.assign(process.env,{IFOOD_ORDERS_ONLY:"true",IFOOD_CUTOVER_PAUSED:"false",IFOOD_PILOT_RESTAURANT_ID:"restaurant-1",IFOOD_PILOT_MERCHANT_ID:"merchant-1",IFOOD_PILOT_RECEIVE_ENABLED:"true",IFOOD_PILOT_ACCEPT_ENABLED:"false",IFOOD_PILOT_DISPATCH_ENABLED:"false"});
+  try {
+    const state={user:{id:"user-1"},ownedRestaurant:{id:"restaurant-1",user_id:"user-1"},integration:{merchant_id:"merchant-1",order_sync_enabled:true},events:[{id:"event-1"}],
+      order:{id:"order-1",restaurant_id:"restaurant-1",external_source:"ifood",external_order_id:"ifood-order-1",status:"preparing"},orderUpdates:[]};
+    const calls=[];
+    const {POST}=loadRoute(ifoodActionRoutePath,state,{"@/lib/ifood/orders":{
+      confirmIfoodOrder:async()=>calls.push("confirm"),dispatchIfoodOrder:async()=>calls.push("dispatch"),readyToPickupIfoodOrder:async()=>calls.push("ready"),
+    }});
+    for (const action of ["confirm","dispatch","ready_to_pickup"]) assert.equal((await POST(jsonRequest({orderId:"order-1",action}))).status,403);
+    process.env.IFOOD_PILOT_DISPATCH_ENABLED="true";
+    assert.equal((await POST(jsonRequest({orderId:"order-1",action:"dispatch"}))).status,409);
+    assert.equal((await POST(jsonRequest({orderId:"order-1",action:"confirm"}))).status,403);
+    process.env.IFOOD_PILOT_ACCEPT_ENABLED="true";
+    assert.equal((await POST(jsonRequest({orderId:"order-1",action:"confirm"}))).status,409);
+    assert.deepEqual(calls,[]);assert.deepEqual(state.orderUpdates,[]);
+  } finally {
+    for(const key of keys) { if(old[key]===undefined) delete process.env[key]; else process.env[key]=old[key]; }
+  }
 });

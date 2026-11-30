@@ -1,5 +1,4 @@
-import { assertIfoodOrdersAvailable, isIfoodOrdersOnly } from "@/lib/ifood/capabilities";
-import { pilotAllows, pilotScope } from "@/lib/ifood/pilot-policy";
+import { assertIfoodOrdersAvailable, isIfoodOrdersOnly, pilotAllows, pilotScope } from "@/lib/ifood/capabilities";
 import { getIfoodAccessToken } from "@/lib/ifood/catalog";
 
 const IFOOD_MERCHANT_API_BASE_URL =

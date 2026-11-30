@@ -1,5 +1,4 @@
-import { isIfoodCutoverPaused, isIfoodOrdersOnly } from "@/lib/ifood/capabilities";
-import { pilotAllows, pilotScope } from "@/lib/ifood/pilot-policy";
+import { isIfoodCutoverPaused, isIfoodOrdersOnly, pilotAllows, pilotScope } from "@/lib/ifood/capabilities";
 import { assertIfoodMerchantBinding } from "@/lib/ifood/merchant-isolation";
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
@@ -56,7 +55,7 @@ export async function GET(request: Request) {
   const queue = (integrations || []).filter(
     (integration: { restaurant_id?: string; merchant_id?: string }) =>
       Boolean(integration.restaurant_id && integration.merchant_id) &&
-      (!official || pilotAllows("receive", integration.restaurant_id!, integration.merchant_id!)),
+      (!official || pilotAllows("receive", integration.restaurant_id ?? "", integration.merchant_id ?? "")),
   );
   if (official && queue.length !== 1) {
     return NextResponse.json({ error: "Vínculo oficial habilitado não encontrado." }, { status: 409 });

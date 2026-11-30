@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Module = require("node:module");
 const ts = require("typescript");
-const file = path.resolve(__dirname, "../src/lib/ifood/pilot-policy.ts");
+const file = path.resolve(__dirname, "../src/lib/ifood/capabilities.ts");
 const m = new Module(file, module);
 m._compile(ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, file);
 const { pilotAllows, pilotScope } = m.exports;
