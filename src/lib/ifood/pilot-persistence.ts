@@ -20,8 +20,8 @@ export function retryDelay(error: unknown): number {
 export async function claimPilotPolling(client: unknown, scope: Scope, token: string) {
   return await rpc(client,"ifood_pilot_claim_poll",{...scoped(scope),p_token:token}) === true;
 }
-export async function finishPilotPolling(client: unknown, scope: Scope, token: string, retryMs: number) {
-  if (await rpc(client,"ifood_pilot_finish_poll",{...scoped(scope),p_token:token,p_retry_ms:Math.max(0,Math.ceil(retryMs))}) !== true) {
+export async function finishPilotPolling(client: unknown, scope: Scope, token: string, retryMs: number, keepLease = false) {
+  if (await rpc(client,"ifood_pilot_finish_poll",{...scoped(scope),p_token:token,p_retry_ms:Math.max(0,Math.ceil(retryMs)),p_keep_lease:keepLease}) !== true) {
     throw new Error("Reserva de polling perdida; execução não confirmada.");
   }
 }

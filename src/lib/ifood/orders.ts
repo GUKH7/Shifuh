@@ -70,7 +70,10 @@ export function readIfoodRetryAfterMs(
   }
 
   if (!candidates.length) return null;
-  return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, ...candidates));
+  // Official scheduling can persist long cooldowns instead of truncating to 15 min.
+  // Bound unreasonable upstream values to 30 days for representable timestamps.
+  const cap = isIfoodOrdersOnly() ? 30 * 24 * 60 * 60_000 : MAX_RETRY_AFTER_MS;
+  return Math.min(cap, Math.max(0, ...candidates));
 }
 
 async function ifoodOrderRequest<T>(

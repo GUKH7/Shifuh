@@ -76,6 +76,7 @@ export async function GET(request: Request) {
         const token = randomUUID();
         let claimed = false;
         let cooldown = 0;
+        let keepLease = false;
         try {
           await assertIfoodMerchantBinding(admin, integration.restaurant_id, integration.merchant_id, "bound", budget.signal);
           if (official) {
@@ -91,7 +92,7 @@ export async function GET(request: Request) {
           });
           cooldown = Math.max(summary.upstreamRetryAfterMs || 0, summary.replay?.maxRetryAfterMs || 0);
           if (official && cooldown === 0 && summary.pendingEvents === 0 && (summary.queueHealth?.deadLettered ?? 0) === 0 && pilotAllows("dispatch", integration.restaurant_id, integration.merchant_id)) {
-            await advancePilotCommands(admin, { restaurantId: integration.restaurant_id, merchantId: integration.merchant_id }, { ready: readyToPickupIfoodOrder, dispatch: dispatchIfoodOrder }, budget.signal, budget.canStart, randomUUID);
+            await advancePilotCommands(admin, { restaurantId: integration.restaurant_id, merchantId: integration.merchant_id }, { ready: readyToPickupIfoodOrder, dispatch: dispatchIfoodOrder }, budget.signal, () => budget.remainingMs() > 20_000 && budget.canStart(), randomUUID);
           }
           if (summary.queueHealth?.deadLettered ||
               (summary.queueHealth?.pending ?? 0) > 10) {
@@ -113,6 +114,7 @@ export async function GET(request: Request) {
           };
         } catch (syncError) {
           cooldown = Math.max(cooldown, retryDelay(syncError), 30_000);
+          keepLease = true;
           console.error(
             `Falha isolada no cron resiliente da loja ${integration.restaurant_id}:`,
             syncError,
@@ -134,7 +136,7 @@ export async function GET(request: Request) {
           if (claimed) {
             // Finish outside the aborted provider signal; token fences stale workers.
             // On ambiguous DB response the reservation is not explicitly reclaimed.
-            await finishPilotPolling(admin, { restaurantId: integration.restaurant_id, merchantId: integration.merchant_id }, token, cooldown);
+            await finishPilotPolling(admin, { restaurantId: integration.restaurant_id, merchantId: integration.merchant_id }, token, cooldown, keepLease || budget.signal.aborted);
           }
         }
       }),

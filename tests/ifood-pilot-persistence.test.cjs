@@ -10,15 +10,15 @@ mod._compile(ts.transpileModule(fs.readFileSync(file,"utf8"),{compilerOptions:{m
 const {claimPilotPolling,finishPilotPolling,requestPilotCommand,advancePilotCommands,retryDelay}=mod.exports;
 const scope={restaurantId:"villa-fixture",merchantId:"merchant-fixture"};
 function fake(){
-  let token=null, until=0, now=0, stage="confirmed";
+  let token=null, until=0, leaseUntil=0, now=0, stage="confirmed";
   const commands=new Map(), calls=[];
   return {commands,calls,setStage(s){stage=s;},setNow(n){now=n;},rpc:async(name,a)=>{
     const result=data=>({data,error:null});
     if(name==="ifood_pilot_claim_poll"){
-      if(token || now<until)return result(false); token=a.p_token; return result(true);
+      if(now<leaseUntil || now<until)return result(false); token=a.p_token;leaseUntil=now+120000; return result(true);
     }
     if(name==="ifood_pilot_finish_poll"){
-      if(token!==a.p_token)return result(false);token=null;until=now+a.p_retry_ms;return result(true);
+      if(token!==a.p_token||now>=leaseUntil)return result(false);token=null;if(!a.p_keep_lease)leaseUntil=0;until=Math.max(until,now+a.p_retry_ms);return result(true);
     }
     if(name==="ifood_pilot_request_command"){
       if(!["confirmed","ready","dispatched"].includes(stage))return result("blocked");
@@ -88,4 +88,22 @@ test("lost claim response fails closed before provider",async()=>{
 });
 test("Retry-After extracted without inventing delay",()=>{
   assert.equal(retryDelay({retryAfterMs:125000}),125000);assert.equal(retryDelay({retryAfterMs:NaN}),0);assert.equal(retryDelay(Error("timeout")),0);
+});
+test("interrupted worker preserves original lease and stale completion cannot release a new worker",async()=>{
+  const db=fake();assert.equal(await claimPilotPolling(db,scope,"old"),true);
+  await finishPilotPolling(db,scope,"old",30000,true);
+  db.setNow(30000);assert.equal(await claimPilotPolling(db,scope,"new"),false);
+  db.setNow(120000);assert.equal(await claimPilotPolling(db,scope,"new"),true);
+  await assert.rejects(finishPilotPolling(db,scope,"old",0));
+  assert.equal(await claimPilotPolling(db,scope,"third"),false);
+});
+test("worker crash after claim blocks until lease expiry",async()=>{
+  const db=fake();await claimPilotPolling(db,scope,"crashed");db.setNow(119999);
+  assert.equal(await claimPilotPolling(db,scope,"other"),false);
+  db.setNow(120000);assert.equal(await claimPilotPolling(db,scope,"other"),true);
+});
+test("command work stops without provider calls when budget is insufficient",async()=>{
+  const db=fake();await requestPilotCommand(db,scope,"local","external",true);
+  assert.equal(await advancePilotCommands(db,scope,{ready:async()=>db.calls.push("ready"),dispatch:async()=>db.calls.push("dispatch")},new AbortController().signal,()=>false,token),0);
+  assert.deepEqual(db.calls,[]);assert.equal(db.commands.get("ready").state,"requested");
 });

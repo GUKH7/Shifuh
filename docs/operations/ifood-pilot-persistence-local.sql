@@ -35,10 +35,10 @@ begin
   return found;
 end $$;
 
-create function public.ifood_pilot_finish_poll(p_restaurant uuid,p_merchant text,p_token uuid,p_retry_ms bigint)
+create function public.ifood_pilot_finish_poll(p_restaurant uuid,p_merchant text,p_token uuid,p_retry_ms bigint,p_keep_lease boolean)
 returns boolean language plpgsql security invoker set search_path = '' as $$
 begin
-  update public.ifood_pilot_poll_guard set token=null,lease_until='-infinity',
+  update public.ifood_pilot_poll_guard set token=null,lease_until=case when p_keep_lease then lease_until else '-infinity'::timestamptz end,
     retry_not_before=greatest(retry_not_before,clock_timestamp()+greatest(p_retry_ms,0)*interval '1 millisecond')
   where restaurant_id=p_restaurant and merchant_id=p_merchant and token=p_token and lease_until>clock_timestamp();
   return found;
@@ -133,11 +133,11 @@ begin
   return found;
 end $$;
 
-revoke all on function public.ifood_pilot_claim_poll(uuid,text,uuid), public.ifood_pilot_finish_poll(uuid,text,uuid,bigint),
+revoke all on function public.ifood_pilot_claim_poll(uuid,text,uuid), public.ifood_pilot_finish_poll(uuid,text,uuid,bigint,boolean),
   public.ifood_pilot_stage(uuid,text,uuid,text), public.ifood_pilot_request_command(uuid,text,uuid,text,boolean),
   public.ifood_pilot_work(uuid,text), public.ifood_pilot_claim_command(uuid,text,uuid,text,text,uuid),
   public.ifood_pilot_finish_command(uuid,text,uuid,text,text,uuid,boolean) from public,anon,authenticated;
-grant execute on function public.ifood_pilot_claim_poll(uuid,text,uuid), public.ifood_pilot_finish_poll(uuid,text,uuid,bigint),
+grant execute on function public.ifood_pilot_claim_poll(uuid,text,uuid), public.ifood_pilot_finish_poll(uuid,text,uuid,bigint,boolean),
   public.ifood_pilot_stage(uuid,text,uuid,text), public.ifood_pilot_request_command(uuid,text,uuid,text,boolean),
   public.ifood_pilot_work(uuid,text), public.ifood_pilot_claim_command(uuid,text,uuid,text,text,uuid),
   public.ifood_pilot_finish_command(uuid,text,uuid,text,text,uuid,boolean) to service_role;

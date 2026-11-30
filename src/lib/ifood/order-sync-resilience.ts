@@ -331,15 +331,19 @@ async function runWithRetries(params: ResilientSyncParams): Promise<IfoodSyncRes
   // Replay is optional until the additive database migration is verified.
   // Keep polling operational when the feature flag is off.
   const replay = isIfoodReplayEnabled()
-    ? await replayStoredIfoodEvents(params.restaurantId, params.merchantId)
+    ? await replayStoredIfoodEvents(params.restaurantId, params.merchantId, params.signal)
     : undefined;
+  if (process.env.IFOOD_ORDERS_ONLY === "true" && replay?.maxRetryAfterMs) {
+    throw new IfoodApiError(429, "Cooldown informado durante replay iFood.", replay.maxRetryAfterMs);
+  }
   let earlyAcknowledgementsRecovered = 0;
   if (replay) {
     // ACK recovery must also work if the subsequent polling endpoint times out.
     try {
       earlyAcknowledgementsRecovered = await recoverPendingAcknowledgements(params.restaurantId, params.merchantId, params.signal);
     } catch (error) {
-      if (error instanceof IfoodAckLeaseLostError || params.signal?.aborted) throw error;
+      if (error instanceof IfoodAckLeaseLostError || params.signal?.aborted ||
+          (process.env.IFOOD_ORDERS_ONLY === "true" && error instanceof IfoodApiError && error.retryAfterMs !== null)) throw error;
       console.warn("ACKs iFood permanecem na fila persistente para nova tentativa.");
     }
   }
@@ -348,6 +352,9 @@ async function runWithRetries(params: ResilientSyncParams): Promise<IfoodSyncRes
     params.signal?.throwIfAborted();
     try {
       const result = await syncIfoodOrdersForRestaurant(params);
+      if (process.env.IFOOD_ORDERS_ONLY === "true" && result.upstreamRetryAfterMs > 0) {
+        throw new IfoodApiError(429, "Cooldown informado durante sincronização iFood.", result.upstreamRetryAfterMs);
+      }
       const pendingAcknowledgementsRecovered = await recoverPendingAcknowledgements(
         params.restaurantId,
         params.merchantId,
