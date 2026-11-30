@@ -178,6 +178,7 @@ function waitForRetry(
 }
 
 export async function pollIfoodOrderEvents(merchantId: string, signal?: AbortSignal) {
+  assertIfoodOrdersAvailable();
   if (isIfoodOrdersOnly()) {
     const scope = pilotScope();
     if (!scope || !pilotAllows("receive", scope.restaurantId, merchantId)) throw new Error("Polling fora do piloto oficial.");

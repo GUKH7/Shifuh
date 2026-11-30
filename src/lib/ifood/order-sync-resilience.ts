@@ -342,8 +342,8 @@ async function runWithRetries(params: ResilientSyncParams): Promise<IfoodSyncRes
     try {
       earlyAcknowledgementsRecovered = await recoverPendingAcknowledgements(params.restaurantId, params.merchantId, params.signal);
     } catch (error) {
-      if (error instanceof IfoodAckLeaseLostError || params.signal?.aborted ||
-          (process.env.IFOOD_ORDERS_ONLY === "true" && error instanceof IfoodApiError && error.retryAfterMs !== null)) throw error;
+      if (error instanceof IfoodAckLeaseLostError || params.signal?.aborted) throw error;
+      if (process.env.IFOOD_ORDERS_ONLY === "true" && error instanceof IfoodApiError && error.retryAfterMs !== null) throw error;
       console.warn("ACKs iFood permanecem na fila persistente para nova tentativa.");
     }
   }
