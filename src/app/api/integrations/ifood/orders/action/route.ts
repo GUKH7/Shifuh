@@ -1,3 +1,5 @@
+import { isIfoodOrdersOnly, isIfoodCutoverPaused } from "@/lib/ifood/capabilities";
+import { pilotAllows } from "@/lib/ifood/pilot-policy";
 import { assertIfoodMerchantBinding, IfoodMerchantConflictError } from "@/lib/ifood/merchant-isolation";
 import { NextResponse } from "next/server";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
@@ -110,6 +112,23 @@ export async function POST(request: Request) {
       .limit(1);
     if (linkedError) throw new Error("Não foi possível verificar a origem do pedido iFood.");
     if (!linkedEvents?.length) throw new IfoodMerchantConflictError();
+
+    if (isIfoodOrdersOnly()) {
+      if (isIfoodCutoverPaused() || !pilotAllows("receive", order.restaurant_id, integration.merchant_id)) {
+        return NextResponse.json({ error: "Operação oficial suspensa ou fora do piloto." }, { status: 403 });
+      }
+      if (action === "confirm" && !pilotAllows("accept", order.restaurant_id, integration.merchant_id)) {
+        return NextResponse.json({ error: "Aceite permanece no Gestor do iFood." }, { status: 403 });
+      }
+      if ((action === "dispatch" || action === "ready_to_pickup") && !pilotAllows("dispatch", order.restaurant_id, integration.merchant_id)) {
+        return NextResponse.json({ error: "Despacho oficial ainda não liberado." }, { status: 403 });
+      }
+      // Do not expose legacy optimistic mutations in the pilot. Reconcile the Windows
+      // implementation and a persistent command journal before enabling either action.
+      if (action === "confirm" || action === "dispatch" || action === "ready_to_pickup") {
+        return NextResponse.json({ error: "Ação oficial aguarda reconciliação durável do piloto." }, { status: 409 });
+      }
+    }
 
     if (action === "cancellation_reasons") {
       const reasons = await getIfoodCancellationReasons(ifoodOrderId);

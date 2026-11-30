@@ -39,6 +39,7 @@ export async function POST(request: Request) {
     }
 
     if (isIfoodCutoverPaused()) return NextResponse.json({ error: "Integração iFood em manutenção." }, { status: 503 });
+    if (isIfoodOrdersOnly()) return NextResponse.json({ error: "Sincronização oficial exclusiva do agendador." }, { status: 409 });
     const admin = createAdminClient();
     const { data: integration, error: integrationError } = await admin
       .from("ifood_integrations")

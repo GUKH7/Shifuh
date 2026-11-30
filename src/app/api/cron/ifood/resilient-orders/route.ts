@@ -1,4 +1,5 @@
-import { isIfoodCutoverPaused } from "@/lib/ifood/capabilities";
+import { isIfoodCutoverPaused, isIfoodOrdersOnly } from "@/lib/ifood/capabilities";
+import { pilotAllows, pilotScope } from "@/lib/ifood/pilot-policy";
 import { assertIfoodMerchantBinding } from "@/lib/ifood/merchant-isolation";
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
@@ -18,7 +19,7 @@ const CONCURRENCY = 2;
 
 function isAuthorized(request: Request) {
   const secret = process.env.CRON_SECRET?.trim();
-  if (!secret) return process.env.NODE_ENV !== "production";
+  if (!secret) return !isIfoodOrdersOnly() && process.env.NODE_ENV !== "production";
   return request.headers.get("authorization") === `Bearer ${secret}`;
 }
 
@@ -28,15 +29,22 @@ export async function GET(request: Request) {
   }
 
   if (isIfoodCutoverPaused()) return NextResponse.json({ paused: true }, { status: 503 });
+  const official = isIfoodOrdersOnly();
+  const scope = official ? pilotScope() : null;
+  if (official && (!scope || !pilotAllows("receive", scope.restaurantId, scope.merchantId))) {
+    return NextResponse.json({ paused: true }, { status: 503 });
+  }
   const startedAt = Date.now();
   const budget = createIfoodCronBudget();
   try {
   const admin = createAdminClient() as any;
-  const { data: integrations, error } = await withIfoodSqlSignal(admin
+  const integrationsQuery = admin
     .from("ifood_integrations")
     .select("restaurant_id, merchant_id, order_sync_enabled")
     .eq("order_sync_enabled", true)
-    .not("merchant_id", "is", null), budget.signal);
+    .not("merchant_id", "is", null);
+  const scopedQuery = scope ? integrationsQuery.eq("restaurant_id", scope.restaurantId).eq("merchant_id", scope.merchantId) : integrationsQuery;
+  const { data: integrations, error } = await withIfoodSqlSignal(scopedQuery, budget.signal);
 
   if (error) {
     return NextResponse.json(
@@ -47,8 +55,12 @@ export async function GET(request: Request) {
 
   const queue = (integrations || []).filter(
     (integration: { restaurant_id?: string; merchant_id?: string }) =>
-      Boolean(integration.restaurant_id && integration.merchant_id),
+      Boolean(integration.restaurant_id && integration.merchant_id) &&
+      (!official || pilotAllows("receive", integration.restaurant_id!, integration.merchant_id!)),
   );
+  if (official && queue.length !== 1) {
+    return NextResponse.json({ error: "Vínculo oficial habilitado não encontrado." }, { status: 409 });
+  }
   const results: Array<IfoodCronResult & Record<string, unknown>> = [];
 
   for (let index = 0; index < queue.length; index += CONCURRENCY) {

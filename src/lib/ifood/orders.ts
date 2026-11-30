@@ -1,4 +1,5 @@
-import { assertIfoodOrdersAvailable } from "@/lib/ifood/capabilities";
+import { assertIfoodOrdersAvailable, isIfoodOrdersOnly } from "@/lib/ifood/capabilities";
+import { pilotAllows, pilotScope } from "@/lib/ifood/pilot-policy";
 import { getIfoodAccessToken } from "@/lib/ifood/catalog";
 
 const IFOOD_MERCHANT_API_BASE_URL =
@@ -175,6 +176,10 @@ function waitForRetry(
 }
 
 export async function pollIfoodOrderEvents(merchantId: string, signal?: AbortSignal) {
+  if (isIfoodOrdersOnly()) {
+    const scope = pilotScope();
+    if (!scope || !pilotAllows("receive", scope.restaurantId, merchantId)) throw new Error("Polling fora do piloto oficial.");
+  }
   const params = new URLSearchParams();
   const categories = process.env.IFOOD_POLLING_CATEGORIES?.trim() || DEFAULT_POLLING_CATEGORIES;
   const groups = process.env.IFOOD_POLLING_GROUPS?.trim();
