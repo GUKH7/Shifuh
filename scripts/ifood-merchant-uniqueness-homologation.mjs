@@ -118,3 +118,7 @@ try {
 // Same disposable local fixture; never calls the provider.
 const { verifyCutoverLocally } = await import("./ifood-cutover-local-homologation.mjs");
 await verifyCutoverLocally();
+
+// Official pilot exercises the same disposable database and independent Node workers.
+const { execFileSync } = await import("node:child_process");
+execFileSync(process.execPath, ["scripts/ifood-pilot-local-homologation.cjs"], { stdio: "inherit", env: { ...process.env, IFOOD_PILOT_LOCAL_E2E: "1" } });

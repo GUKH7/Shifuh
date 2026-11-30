@@ -1,4 +1,4 @@
-import { assertIfoodOrdersAvailable } from "@/lib/ifood/capabilities";
+import { assertIfoodOrdersAvailable, isIfoodOrdersOnly, pilotAllows, pilotScope } from "@/lib/ifood/capabilities";
 import { getIfoodAccessToken } from "@/lib/ifood/catalog";
 
 const IFOOD_MERCHANT_API_BASE_URL =
@@ -70,7 +70,10 @@ export function readIfoodRetryAfterMs(
   }
 
   if (!candidates.length) return null;
-  return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, ...candidates));
+  // Official scheduling can persist long cooldowns instead of truncating to 15 min.
+  // Bound unreasonable upstream values to 30 days for representable timestamps.
+  const cap = isIfoodOrdersOnly() ? 30 * 24 * 60 * 60_000 : MAX_RETRY_AFTER_MS;
+  return Math.min(cap, Math.max(0, ...candidates));
 }
 
 async function ifoodOrderRequest<T>(
@@ -85,7 +88,7 @@ async function ifoodOrderRequest<T>(
   const token = await getIfoodAccessToken();
   assertIfoodOrdersAvailable();
   const retry = Boolean(init?.retry);
-  const maxAttempts = retry
+  const maxAttempts = retry && !isIfoodOrdersOnly()
     ? Math.max(1, init?.retryAttempts || DEFAULT_RETRY_ATTEMPTS)
     : 1;
   const { retry: _retry, retryAttempts: _retryAttempts, ...requestInit } = init || {};
@@ -175,6 +178,11 @@ function waitForRetry(
 }
 
 export async function pollIfoodOrderEvents(merchantId: string, signal?: AbortSignal) {
+  assertIfoodOrdersAvailable();
+  if (isIfoodOrdersOnly()) {
+    const scope = pilotScope();
+    if (!scope || !pilotAllows("receive", scope.restaurantId, merchantId)) throw new Error("Polling fora do piloto oficial.");
+  }
   const params = new URLSearchParams();
   const categories = process.env.IFOOD_POLLING_CATEGORIES?.trim() || DEFAULT_POLLING_CATEGORIES;
   const groups = process.env.IFOOD_POLLING_GROUPS?.trim();
@@ -234,15 +242,17 @@ export async function confirmIfoodOrder(orderId: string) {
   });
 }
 
-export async function dispatchIfoodOrder(orderId: string) {
+export async function dispatchIfoodOrder(orderId: string, signal?: AbortSignal) {
   return ifoodOrderRequest<null>(`/order/v1.0/orders/${orderId}/dispatch`, {
     method: "POST",
+    signal,
   });
 }
 
-export async function readyToPickupIfoodOrder(orderId: string) {
+export async function readyToPickupIfoodOrder(orderId: string, signal?: AbortSignal) {
   return ifoodOrderRequest<null>(`/order/v1.0/orders/${orderId}/readyToPickup`, {
     method: "POST",
+    signal,
   });
 }
 

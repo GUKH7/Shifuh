@@ -1,0 +1,28 @@
+-- REVIEW ONLY. Not a migration. Do not run against production.
+-- Supabase pg_cron + pg_net + Vault must be available in an isolated project.
+-- Install extensions only in local Supabase; never create a cloud branch for this pilot.
+-- The intended sole target is /api/cron/ifood/resilient-orders on the approved deployment.
+-- Vault secrets: ifood_pilot_cron_url (full approved HTTPS endpoint), ifood_pilot_cron_secret.
+-- Avoid logging credentials or HTTP response bodies; inspect statuses only.
+-- Before activation confirm no existing cron/VM worker or legacy deployment can poll.
+-- Example (commented intentionally):
+-- select cron.schedule('shifuh-ifood-official-villa-costa', '30 seconds', $job$
+--   select net.http_get(
+--     url := (select decrypted_secret from vault.decrypted_secrets where name = 'ifood_pilot_cron_url'),
+--     headers := jsonb_build_object('Authorization', 'Bearer ' ||
+--       (select decrypted_secret from vault.decrypted_secrets where name = 'ifood_pilot_cron_secret')),
+--     timeout_milliseconds := 65000
+--   );
+-- $job$);
+-- Persistence implementation: ifood-pilot-persistence-local.sql (review only).
+-- pg_net submission is asynchronous; distributed lease and cooldown must be
+-- validated in local Postgres with concurrent workers before activation.
+-- Until full gates, old worker fence and explicit approval: DO NOT enable.
+
+-- Isolated CI now exercises actual pg_cron + pg_net with a disposable Docker bridge,
+-- synthetic bearer and real application route. The operational draft remains disabled.
+-- Stop sequence: pause admission on the approved deployment, disable order sync,
+-- unschedule the named job, then drain previously enqueued HTTP requests and verify
+-- no fresh polling. Unschedule alone does NOT cancel in-flight HTTP. Preserve leases
+-- and cooldown, and never force-expire them in production. Vault and HTTPS configuration
+-- remain separate activation checks; the local mock uses a synthetic bearer.
