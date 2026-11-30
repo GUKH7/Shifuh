@@ -18,3 +18,11 @@
 -- pg_net submission is asynchronous; distributed lease and cooldown must be
 -- validated in local Postgres with concurrent workers before activation.
 -- Until full gates, old worker fence and explicit approval: DO NOT enable.
+
+-- Isolated CI now exercises actual pg_cron + pg_net with a disposable Docker bridge,
+-- synthetic bearer and real application route. The operational draft remains disabled.
+-- Stop sequence: pause admission on the approved deployment, disable order sync,
+-- unschedule the named job, then drain previously enqueued HTTP requests and verify
+-- no fresh polling. Unschedule alone does NOT cancel in-flight HTTP. Preserve leases
+-- and cooldown, and never force-expire them in production. Vault and HTTPS configuration
+-- remain separate activation checks; the local mock uses a synthetic bearer.

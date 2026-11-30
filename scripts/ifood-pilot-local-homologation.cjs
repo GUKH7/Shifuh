@@ -73,6 +73,122 @@ function worker(env){
     });
   });
 }
+// Exercise pg_cron + pg_net, not a JavaScript imitation of the scheduler.
+// The DB container can reach the host through its Docker bridge gateway.
+// Only the disposable CI stack is accepted, and only a synthetic token is used.
+async function verifyActualScheduler({db,merchantId,env,providerCalls,controls}){
+  const {isIP}=require("node:net");
+  assert.equal(process.env.IFOOD_PILOT_LOCAL_E2E,"1");
+  const ids=execFileSync("docker",["ps","--filter","name=supabase_db_","--format","{{.ID}}"],{encoding:"utf8"}).trim().split(/\s+/).filter(Boolean);
+  assert.equal(ids.length,1,"Exactly one disposable Supabase database container required");
+  const container=JSON.parse(execFileSync("docker",["inspect",ids[0]],{encoding:"utf8"}))[0];
+  const port=new URL(execFileSync("supabase",["status","-o","env"],{encoding:"utf8"}).match(/^DB_URL="([^"]+)"$/m)[1]).port;
+  assert.ok(container.NetworkSettings.Ports["5432/tcp"].some(p=>p.HostPort===port),"Docker database must match local CLI");
+  const gateways=Object.values(container.NetworkSettings.Networks).map(n=>n.Gateway).filter(x=>isIP(x)===4);
+  assert.equal(gateways.length,1,"Single isolated IPv4 bridge required");
+  const gateway=gateways[0];
+  assert.ok(/^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(gateway),"Private bridge only");
+  const job="shifuh-ifood-cron-fixture-"+randomUUID();
+  const secret="fixture-"+randomUUID();
+  const scheduledEnv={...env,CRON_SECRET:secret,IFOOD_PILOT_DISPATCH_ENABLED:"false"};
+  const ticks=[],active=new Set();let paused=false,jobId=null,installed=false;
+  const bridge=createServer(async(req,res)=>{
+    if(req.method!=="GET"||req.url!=="/api/cron/ifood/resilient-orders"||req.headers.authorization!=="Bearer "+secret){
+      res.writeHead(401);res.end();return;
+    }
+    const record={start:Date.now(),result:null,error:null};ticks.push(record);
+    const task=worker({...scheduledEnv,IFOOD_CUTOVER_PAUSED:paused?"true":"false"});
+    active.add(task);
+    try{
+      record.result=await task;
+      res.writeHead(record.result.status,{"Content-Type":"application/json"});
+      res.end(JSON.stringify(record.result.body));
+    }catch(error){record.error=String(error);res.writeHead(500);res.end();}
+    finally{active.delete(task);}
+  });
+  const waitFor=async(fn,label,ms=45000)=>{
+    const end=Date.now()+ms;
+    while(Date.now()<end){const v=fn();if(v)return v;await sleep(100);}
+    throw Error("Scheduler timeout: "+label+"; ticks="+JSON.stringify(ticks));
+  };
+  const countPolls=()=>providerCalls.filter(x=>x==="poll").length;
+  const resultAt=async i=>{
+    const t=await waitFor(()=>ticks[i]&&(ticks[i].result||ticks[i].error)&&ticks[i],"HTTP result "+i);
+    assert.ifError(t.error);return t.result;
+  };
+  // Local-only expiry injection for the cooldown already proven in the preceding
+  // E2E. Never use this reset in an operational environment.
+  const expireFixture=()=>psql("update public.ifood_pilot_poll_guard set lease_until='-infinity', retry_not_before='-infinity', token=null where merchant_id='"+merchantId+"';");
+  try{
+    await new Promise((resolve,reject)=>{bridge.once("error",reject);bridge.listen(0,gateway,resolve);});
+    psql("create extension if not exists pg_cron; create extension if not exists pg_net;");
+    installed=true;
+    const endpoint="http://"+gateway+":"+bridge.address().port+"/api/cron/ifood/resilient-orders";
+    assert.equal(psql("select count(*) from cron.job where jobname='"+job+"';").trim(),"0");
+    // Same SQL primitives and 30-second schedule as production review draft.
+    // No production credentials; local bridge receives a fresh synthetic bearer.
+    const command="select net.http_get(url := '"+endpoint+"', headers := jsonb_build_object('Authorization','Bearer "+secret+"'), timeout_milliseconds := 65000);";
+    expireFixture();
+    controls.hold(true);
+    const before=countPolls();
+    const id=psql("select cron.schedule('"+job+"','30 seconds',$job$"+command+"$job$);").trim();
+    assert.match(id,/^\d+$/);jobId=Number(id);
+    assert.equal(psql("select schedule from cron.job where jobid="+jobId+";").trim(),"30 seconds");
+    await waitFor(()=>controls.held(),"first scheduled provider call",50000);
+    const contender=await worker(scheduledEnv);
+    assert.equal(contender.status,200);assert.equal(contender.body.results[0].skipped,"busy_or_cooldown");
+    assert.equal(countPolls(),before+1);
+    controls.release();
+    assert.equal((await resultAt(0)).status,200);
+    controls.cooldown(true);
+    const limited=await resultAt(1);
+    assert.equal(limited.status,500);assert.equal(limited.body.results[0].retryAfterSeconds,180);
+    controls.cooldown(false);
+    const skipped=await resultAt(2);
+    assert.equal(skipped.status,200);assert.equal(skipped.body.results[0].skipped,"busy_or_cooldown");
+    assert.equal(countPolls(),before+2);
+    const guard=checked(await db.from("ifood_pilot_poll_guard").select("retry_not_before").eq("merchant_id",merchantId).single());
+    assert.ok(Date.parse(guard.retry_not_before)>Date.now()+120000,"Retry-After remains durable across real cron ticks");
+    for(let i=1;i<=2;i++){
+      const delta=ticks[i].start-ticks[i-1].start;
+      assert.ok(delta>=25000&&delta<=40000,"Expected 30-second interval, observed "+delta);
+    }
+    console.log("PILOT_CRON_CADENCE_OK: intervals_ms="+JSON.stringify([ticks[1].start-ticks[0].start,ticks[2].start-ticks[1].start])+"; separate worker excluded; 180s cooldown persisted");
+    // Advance only this disposable fixture's clock boundary to test interruption
+    // without spending another 180 seconds. Previous assertions measured real time.
+    expireFixture();controls.hold(true);
+    await waitFor(()=>controls.held(),"fourth scheduled provider call");
+    paused=true;
+    assert.equal(psql("select cron.unschedule("+jobId+");").trim(),"t");
+    assert.equal(psql("select count(*) from cron.job where jobid="+jobId+";").trim(),"0");
+    // Stop admission immediately; an already admitted request may complete.
+    checked(await db.from("ifood_integrations").update({order_sync_enabled:false}).eq("restaurant_id",restaurantId).eq("merchant_id",merchantId));
+    controls.release();
+    assert.equal((await resultAt(3)).status,200);
+    const denied=await worker({...scheduledEnv,IFOOD_CUTOVER_PAUSED:"true"});
+    assert.equal(denied.status,503);
+    const stoppedPolls=countPolls(),stoppedTicks=ticks.length;
+    await sleep(35000);
+    assert.equal(ticks.length,stoppedTicks,"No scheduled HTTP after unschedule");
+    assert.equal(countPolls(),stoppedPolls,"No new provider call after pause");
+    assert.equal(stoppedTicks,4);
+    const runs=psql("select count(*) from cron.job_run_details where jobid="+jobId+" and status='succeeded';").trim();
+    assert.ok(Number(runs)>=4,"Real pg_cron execution records required: "+runs);
+    // pg_net must also record the response of each real asynchronous request.
+    const responses=psql("select count(*) from net._http_response where created >= to_timestamp("+Math.floor(ticks[0].start/1000)+") and status_code in (200,500) and coalesce(timed_out,false)=false;").trim();
+    assert.ok(Number(responses)>=4,"pg_net response records missing: "+responses);
+    console.log("PILOT_CRON_OK: 4 real pg_cron/pg_net ticks, 30-second cadence, concurrency, persisted Retry-After, drain and unschedule, no new calls for 35 seconds");
+  }finally{
+    if(jobId!==null&&installed){
+      psql("select cron.unschedule(jobid) from cron.job where jobid="+jobId+";");
+    }
+    paused=true;controls.release();
+    await Promise.allSettled([...active]);
+    bridge.closeAllConnections();
+    if(bridge.listening)await new Promise(r=>bridge.close(r));
+  }
+}
+
 async function parent(){
   const db=local(),merchantId=randomUUID(),orderId=randomUUID(),scope={restaurantId,merchantId};
   assert.equal(checked(await db.from("ifood_integrations").select("id").eq("restaurant_id",restaurantId)).length,0,"Do not overwrite a fixture binding");
@@ -148,6 +264,10 @@ async function parent(){
     assert.ok(Date.parse(guard.retry_not_before)>Date.now()+150000);
     assert.equal(await persistence.claimPilotPolling(db,scope,randomUUID()),false);
     console.log("PILOT_LOCAL_OK: real local SQL, separate worker poll race, owner RPC denial, PLC/CFM/RTP/DSP, duplicate click, persisted Retry-After");
+    await verifyActualScheduler({db,merchantId,env,providerCalls:calls,controls:{
+      hold(value){holdPoll=value;},held(){return held;},cooldown(value){providerCooldown=value;},
+      release(){holdPoll=false;if(held){held.writeHead(200,{"Content-Type":"application/json"});held.end(JSON.stringify(events));held=null;}}
+    }});
   }finally{
     if(held){held.destroy();held=null;}
     server.closeAllConnections();await new Promise(r=>server.close(r));
