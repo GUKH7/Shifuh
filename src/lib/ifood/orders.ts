@@ -88,7 +88,7 @@ async function ifoodOrderRequest<T>(
   const token = await getIfoodAccessToken();
   assertIfoodOrdersAvailable();
   const retry = Boolean(init?.retry);
-  const maxAttempts = retry
+  const maxAttempts = retry && !isIfoodOrdersOnly()
     ? Math.max(1, init?.retryAttempts || DEFAULT_RETRY_ATTEMPTS)
     : 1;
   const { retry: _retry, retryAttempts: _retryAttempts, ...requestInit } = init || {};

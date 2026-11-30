@@ -23,6 +23,8 @@ alter table public.ifood_pilot_poll_guard enable row level security;
 alter table public.ifood_pilot_commands enable row level security;
 revoke all on public.ifood_pilot_poll_guard, public.ifood_pilot_commands from public, anon, authenticated;
 grant select, insert, update on public.ifood_pilot_poll_guard, public.ifood_pilot_commands to service_role;
+-- Provider event evidence must not be writable by a tenant JWT. Existing reads remain.
+revoke insert, update, delete, truncate on public.ifood_order_events from public, anon, authenticated;
 
 create function public.ifood_pilot_claim_poll(p_restaurant uuid,p_merchant text,p_token uuid)
 returns boolean language plpgsql security invoker set search_path = '' as $$

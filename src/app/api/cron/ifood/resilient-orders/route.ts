@@ -3,7 +3,7 @@ import { assertIfoodMerchantBinding } from "@/lib/ifood/merchant-isolation";
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import { syncIfoodOrdersWithResilience } from "@/lib/ifood/order-sync-resilience";
-import { IfoodApiError, readyToPickupIfoodOrder, dispatchIfoodOrder } from "@/lib/ifood/orders";
+import { IfoodApiError, readyToPickupIfoodOrder, dispatchIfoodOrder, getIfoodOrderDetails } from "@/lib/ifood/orders";
 import { randomUUID } from "node:crypto";
 import { claimPilotPolling, finishPilotPolling, advancePilotCommands, retryDelay } from "@/lib/ifood/pilot-persistence";
 import { createIfoodCronBudget } from "@/lib/ifood/cron-budget";
@@ -92,7 +92,21 @@ export async function GET(request: Request) {
           });
           cooldown = Math.max(summary.upstreamRetryAfterMs || 0, summary.replay?.maxRetryAfterMs || 0);
           if (official && cooldown === 0 && summary.pendingEvents === 0 && (summary.queueHealth?.deadLettered ?? 0) === 0 && pilotAllows("dispatch", integration.restaurant_id, integration.merchant_id)) {
-            await advancePilotCommands(admin, { restaurantId: integration.restaurant_id, merchantId: integration.merchant_id }, { ready: readyToPickupIfoodOrder, dispatch: dispatchIfoodOrder }, budget.signal, () => budget.remainingMs() > 20_000 && budget.canStart(), randomUUID);
+            // Never trust browser-editable order payload alone for fulfillment ownership.
+            const verifyDelivery = async (orderId: string, signal: AbortSignal) => {
+              const details = await getIfoodOrderDetails(orderId, signal);
+              const merchant = details?.merchant as { id?: unknown } | undefined;
+              const delivery = details?.delivery as { deliveredBy?: unknown } | undefined;
+              if (details?.id !== orderId || merchant?.id !== integration.merchant_id ||
+                  details?.orderType !== "DELIVERY" || delivery?.deliveredBy !== "MERCHANT") {
+                throw new Error("Entrega própria não confirmada pelo iFood; envio bloqueado.");
+              }
+              if (!pilotAllows("dispatch", integration.restaurant_id, integration.merchant_id)) throw new Error("Despacho suspenso.");
+            };
+            await advancePilotCommands(admin, { restaurantId: integration.restaurant_id, merchantId: integration.merchant_id }, {
+              ready: async (orderId, signal) => { await verifyDelivery(orderId, signal); return readyToPickupIfoodOrder(orderId, signal); },
+              dispatch: async (orderId, signal) => { await verifyDelivery(orderId, signal); return dispatchIfoodOrder(orderId, signal); },
+            }, budget.signal, () => budget.remainingMs() > 35_000 && budget.canStart(), randomUUID);
           }
           if (summary.queueHealth?.deadLettered ||
               (summary.queueHealth?.pending ?? 0) > 10) {
