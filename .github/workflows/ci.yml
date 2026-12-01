@@ -135,7 +135,7 @@ jobs:
       - name: Start isolated Supabase
         run: |
           supabase start
-          supabase db reset
+          supabase db reset --local
 
       - name: Export isolated Supabase environment
         shell: bash

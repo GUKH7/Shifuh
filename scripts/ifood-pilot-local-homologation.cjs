@@ -200,15 +200,9 @@ async function verifyActualScheduler({db,merchantId,env,providerCalls,controls})
 async function parent(){
   const db=local(),merchantId=randomUUID(),orderId=randomUUID(),scope={restaurantId,merchantId};
   assert.equal(checked(await db.from("ifood_integrations").select("id").eq("restaurant_id",restaurantId)).length,0,"Do not overwrite a fixture binding");
-  const migrated=process.env.IFOOD_RELEASE_MIGRATION_E2E==="1";
-  if(migrated){
-    require("./prepare-ifood-release-migration.cjs").prepareMigration();
-    assert.equal(psql("select to_regclass('public.ifood_pilot_poll_guard') is not null and to_regclass('public.ifood_pilot_commands') is not null;").trim(),"t");
-    assert.equal(psql("select count(*) from cron.job where jobname like 'shifuh-ifood%';").trim(),"0");
-    psql("notify pgrst, 'reload schema';");
-  }else{
-    psql(fs.readFileSync(path.join(ROOT,"docs/operations/ifood-pilot-persistence-local.sql"),"utf8")+"\nnotify pgrst, 'reload schema';\n");
-  }
+  // The canonical versioned migration must already be present after local db reset.
+  require("./prepare-ifood-release-migration.cjs").verifyMigration(psql);
+  psql("notify pgrst, 'reload schema';");
   // PostgREST schema reload is asynchronous.
   const denied=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
   const login=await denied.auth.signInWithPassword({email:process.env.E2E_ADMIN_EMAIL,password:process.env.E2E_ADMIN_PASSWORD});assert.ifError(login.error);
@@ -292,14 +286,8 @@ async function parent(){
     checked(await db.from("ifood_order_events").delete().eq("merchant_id",merchantId));
     if(localId){checked(await db.from("order_items").delete().eq("order_id",localId));checked(await db.from("orders").delete().eq("id",localId));}
     checked(await db.from("ifood_integrations").delete().eq("restaurant_id",restaurantId).eq("merchant_id",merchantId));
-    if(migrated){
-      // Keep the migrated schema installed for all subsequent commercial tests.
-      // SQL cleanup is restricted to the disposable CLI database. Do not grant
-      // extra DELETE privileges to the production service-role just for tests.
-      psql("delete from public.ifood_pilot_commands where merchant_id='"+merchantId+"'; delete from public.ifood_pilot_poll_guard where merchant_id='"+merchantId+"';");
-    }else{
-    psql("drop function public.ifood_pilot_finish_command(uuid,text,uuid,text,text,uuid,boolean); drop function public.ifood_pilot_claim_command(uuid,text,uuid,text,text,uuid); drop function public.ifood_pilot_work(uuid,text); drop function public.ifood_pilot_request_command(uuid,text,uuid,text,boolean); drop function public.ifood_pilot_stage(uuid,text,uuid,text); drop function public.ifood_pilot_finish_poll(uuid,text,uuid,bigint,boolean); drop function public.ifood_pilot_claim_poll(uuid,text,uuid); drop table public.ifood_pilot_commands,public.ifood_pilot_poll_guard; grant insert,update,delete on public.ifood_order_events to authenticated; notify pgrst, 'reload schema';");
-    }
+    // Leave the migrated schema and grants in place; delete only this synthetic fixture.
+    psql("delete from public.ifood_pilot_commands where merchant_id='"+merchantId+"'; delete from public.ifood_pilot_poll_guard where merchant_id='"+merchantId+"';");
   }
 }
 (process.argv.includes("--child")?child():parent()).catch(error=>{console.error(error);process.exitCode=1;});
