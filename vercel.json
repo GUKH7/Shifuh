@@ -24,7 +24,8 @@
       "fix/ci-validation-only-and-separate-release-20261125": false,
       "fix/ifood-merchant-isolation-20261127": false,
       "feat/ifood-orders-only-cutover-20261127": false,
-      "feat/ifood-official-pilot-isolated-20261130": false
+      "feat/ifood-official-pilot-isolated-20261130": false,
+      "release/ifood-official-villa-costa-isolated": false
     }
   }
 }
