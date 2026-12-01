@@ -294,8 +294,9 @@ async function parent(){
     checked(await db.from("ifood_integrations").delete().eq("restaurant_id",restaurantId).eq("merchant_id",merchantId));
     if(migrated){
       // Keep the migrated schema installed for all subsequent commercial tests.
-      checked(await db.from("ifood_pilot_commands").delete().eq("merchant_id",merchantId));
-      checked(await db.from("ifood_pilot_poll_guard").delete().eq("merchant_id",merchantId));
+      // SQL cleanup is restricted to the disposable CLI database. Do not grant
+      // extra DELETE privileges to the production service-role just for tests.
+      psql("delete from public.ifood_pilot_commands where merchant_id='"+merchantId+"'; delete from public.ifood_pilot_poll_guard where merchant_id='"+merchantId+"';");
     }else{
     psql("drop function public.ifood_pilot_finish_command(uuid,text,uuid,text,text,uuid,boolean); drop function public.ifood_pilot_claim_command(uuid,text,uuid,text,text,uuid); drop function public.ifood_pilot_work(uuid,text); drop function public.ifood_pilot_request_command(uuid,text,uuid,text,boolean); drop function public.ifood_pilot_stage(uuid,text,uuid,text); drop function public.ifood_pilot_finish_poll(uuid,text,uuid,bigint,boolean); drop function public.ifood_pilot_claim_poll(uuid,text,uuid); drop table public.ifood_pilot_commands,public.ifood_pilot_poll_guard; grant insert,update,delete on public.ifood_order_events to authenticated; notify pgrst, 'reload schema';");
     }
