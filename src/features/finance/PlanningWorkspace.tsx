@@ -18,7 +18,8 @@ function BillRow({bill,month,ledger,onConfirm,onSettle,onReverse,closed}:{bill:B
   const [amount,setAmount]=useState(amountText(bill.actual??bill.estimate));
   const [account,setAccount]=useState(ledger.accounts[0]?.id??"");
   const [date,setDate]=useState(bill.due);
-  const [payment,setPayment]=useState(amountText(outstanding(bill)));
+  const [payment,setPayment]=useState("");
+  const paymentValue=payment||amountText(outstanding(bill));
   const [reverseDate,setReverseDate]=useState(bill.due);
   return <article className="min-w-0 rounded-xl border border-[var(--line)] p-3 space-y-2">
     <div className="flex flex-wrap justify-between gap-2"><div className="min-w-0"><p className="break-words font-bold">{bill.description}</p><p className="text-xs text-gray-500">{natureLabel[bill.nature]} · Vence {bill.due.split("-").reverse().join("/")}</p></div><strong className="text-sm">{money(bill.actual??bill.estimate)}</strong></div>
@@ -28,10 +29,10 @@ function BillRow({bill,month,ledger,onConfirm,onSettle,onReverse,closed}:{bill:B
       {!closed&&!bill.locked&&<form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();onConfirm(bill.id,amount);}}>
         <label className="min-w-0 flex-1">Valor real (R$)<AdminInput required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/></label><AdminButton type="submit" variant="secondary">Confirmar</AdminButton>
       </form>}
-      <form className="mt-2 grid gap-2 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();onSettle(bill.id,account,date,payment);}}>
+      <form className="mt-2 grid gap-2 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();onSettle(bill.id,account,date,paymentValue);setPayment("");}}>
         <label>Conta financeira<AdminSelect value={account} onChange={e=>setAccount(e.target.value)}>{ledger.accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</AdminSelect></label>
         <label>Data da liquidação<AdminInput type="date" required min="2026-12-01" max="2027-02-28" value={date} onChange={e=>setDate(e.target.value)}/></label>
-        <label>Valor a liquidar (R$)<AdminInput required inputMode="decimal" value={payment} onChange={e=>setPayment(e.target.value)}/></label>
+        <label>Valor a liquidar (R$)<AdminInput required inputMode="decimal" value={paymentValue} onChange={e=>setPayment(e.target.value)}/></label>
         <AdminButton type="submit" disabled={bill.actual===null||outstanding(bill)<=0||!account}>{bill.kind==="expense"?"Registrar pagamento":"Registrar recebimento"}</AdminButton>
       </form>
       <p className="mt-2 text-xs text-gray-500">Liquidação lança no caixa uma única vez. Não registre novamente na aba Caixa. Competência: {monthLabel(month)}.</p>
