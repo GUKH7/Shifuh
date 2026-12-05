@@ -42,13 +42,24 @@ export default function CommercialActionsWorkspace() {
         products: products.data ?? [],
       };
       const now = Date.now();
-      const { data: sales, error: salesError } = await client.from("orders").select("status,total,created_at,is_test")
-        .eq("restaurant_id", restaurant.id).eq("is_test", false)
-        .gte("created_at", new Date(now - 60 * 86_400_000).toISOString())
-        .lte("created_at", new Date(now).toISOString()).order("created_at", { ascending: false }).limit(1000);
-      const complete = !salesError && Array.isArray(sales) && sales.length < 1000;
+      const sales: Array<{id: string; status: string; total: number; created_at: string; is_test: boolean}> = [];
+      let complete = false;
+      const maxRows = 15000;
+      const pageSize = 500;
+      for (let offset = 0; offset < maxRows; offset += pageSize) {
+        const { data, error: salesError } = await client.from("orders").select("id,status,total,created_at,is_test")
+          .eq("restaurant_id", restaurant.id).eq("is_test", false)
+          .gte("created_at", new Date(now - 60 * 86_400_000).toISOString())
+          .lte("created_at", new Date(now).toISOString())
+          .order("created_at", { ascending: false }).order("id", { ascending: false })
+          .range(offset, offset + pageSize - 1);
+        if (salesError || !Array.isArray(data)) break;
+        sales.push(...data);
+        if (data.length < pageSize) { complete = true; break; }
+      }
+      if (new Set(sales.map(row => row.id)).size !== sales.length) complete = false;
       if (!complete) setSalesNotice("Análise de vendas indisponível ou parcial. As recomendações de catálogo continuam disponíveis.");
-      setActions([...getCommercialActions(input), ...getSalesInsights(sales ?? [], now, complete)]);
+      setActions([...getCommercialActions(input), ...getSalesInsights(sales, now, complete)]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Falha ao consultar oportunidades.");
     } finally { setLoading(false); }

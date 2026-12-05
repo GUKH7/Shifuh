@@ -39,3 +39,12 @@ test("recommendations require complete data and minimum samples", () => {
 test("new branch disables Vercel deploy", () => {
   assert.equal(JSON.parse(fs.readFileSync("vercel.json","utf8")).git.deploymentEnabled["feat/management-intelligence-v1-20261205"],false);
 });
+
+test("commercial query is tenant-scoped, bounded, paginated and read-only", () => {
+  const source=fs.readFileSync("src/features/commercial-actions/CommercialActionsWorkspace.tsx","utf8");
+  assert.match(source,/maxRows = 15000/);
+  assert.match(source,/\.range\(offset, offset \+ pageSize - 1\)/);
+  assert.match(source,/\.eq\("restaurant_id", restaurant\.id\)\.eq\("is_test", false\)/);
+  assert.match(source,/getSalesInsights\(sales, now, complete\)/);
+  assert.doesNotMatch(source,/\.insert\(|\.upsert\(|\.update\(|\.delete\(/);
+});
