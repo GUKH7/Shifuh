@@ -19,6 +19,9 @@ import {
   type PurchaseRecord, type TransactionRecord,
 } from "@/features/clients/customer-hub";
 
+import { RFM_LABELS, RFM_SEGMENTS, summarizeRfm, type RfmProfile, type RfmSegment } from "@/features/management-intelligence/rfm";
+import { loadRfmProfiles } from "@/features/management-intelligence/rfm-query";
+
 const PER_PAGE = 10;
 const DB_PAGE_SIZE = 1000;
 const MAX_ROWS_PER_TABLE = 15000;
@@ -98,6 +101,9 @@ export default function ClientsWorkspace() {
   const [reload, setReload] = useState(0);
   const [clients, setClients] = useState<CustomerProfile[]>([]);
   const [partial, setPartial] = useState<Truncation>({ customers: false, orders: false, accounts: false, transactions: false });
+  const [rfm, setRfm] = useState<RfmProfile[]>([]);
+  const [rfmReady, setRfmReady] = useState(false);
+  const [rfmFilter, setRfmFilter] = useState<RfmSegment | "all">("all");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("last");
@@ -105,10 +111,17 @@ export default function ClientsWorkspace() {
   const [expanded, setExpanded] = useState<string | null>(null);
 
   useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("rfm");
+    if (RFM_SEGMENTS.some(segment => segment === requested)) setRfmFilter(requested as RfmSegment);
+  }, []);
+
+  useEffect(() => {
     let active = true;
     async function load() {
       setLoading(true);
       setErrorMsg("");
+      setRfmReady(false);
+      setRfm([]);
       try {
         const { restaurant, user, error } = await getCurrentRestaurant(supabase);
         if (!active) return;
@@ -118,7 +131,7 @@ export default function ClientsWorkspace() {
         const restaurantId: string = restaurant.id;
         // Every read is restricted to the authenticated restaurant; RLS also applies.
         // The PostgREST default row limit is avoided using explicit pagination.
-        const [customersResult, ordersResult, accountsResult, transactionsResult] = await Promise.all([
+        const [customersResult, ordersResult, accountsResult, transactionsResult, rfmResult] = await Promise.all([
           fetchPaged<CustomerRecord>(async (from, to) => {
             const { data, error } = await supabase.from("customers")
               .select("id,name,phone,created_at").eq("restaurant_id", restaurantId)
@@ -144,10 +157,16 @@ export default function ClientsWorkspace() {
               .eq("restaurant_id", restaurantId).order("created_at", { ascending: false }).range(from, to);
             return { data: data as TransactionRecord[] | null, error };
           }),
+          loadRfmProfiles(supabase, restaurantId, Date.now(), () => !active).catch(() => null),
         ]);
 
         if (!active) return;
-        setClients(buildCustomerProfiles(customersResult.rows, ordersResult.rows, accountsResult.rows, transactionsResult.rows));
+        const profiles = buildCustomerProfiles(customersResult.rows, ordersResult.rows, accountsResult.rows, transactionsResult.rows);
+        setClients(profiles);
+        const keys = new Set(profiles.map(profile => profile.key));
+        const usableRfm = rfmResult !== null && rfmResult.every(profile => keys.has(profile.key));
+        setRfm(usableRfm ? rfmResult : []);
+        setRfmReady(usableRfm);
         setPartial({ customers: customersResult.truncated, orders: ordersResult.truncated, accounts: accountsResult.truncated, transactions: transactionsResult.truncated });
       } catch (caught) {
         if (active) setErrorMsg(caught instanceof Error ? caught.message : "Erro ao carregar clientes.");
@@ -167,10 +186,14 @@ export default function ClientsWorkspace() {
     return { active, inactive, never, points: clients.reduce((sum, client) => sum + client.pointsBalance, 0) };
   }, [clients, completeOrders]);
 
+  const rfmByKey = useMemo(() => new Map(rfm.map(profile => [profile.key, profile])), [rfm]);
+  const rfmCounts = useMemo(() => summarizeRfm(rfm), [rfm]);
+
   const visible = useMemo(() => {
     const nameTerm = normalizeSearch(search);
     const phoneTerm = search.replace(/\D/g, "");
     const result = clients.filter(client => {
+      if (rfmFilter !== "all" && (!rfmReady || rfmByKey.get(client.key)?.segment !== rfmFilter)) return false;
       if (filter !== "all" && segmentCustomer(client, completeOrders) !== filter) return false;
       return !nameTerm || normalizeSearch(client.name).includes(nameTerm) ||
         (phoneTerm.length > 0 && client.phone.includes(phoneTerm));
@@ -182,9 +205,9 @@ export default function ClientsWorkspace() {
       return (b.lastOrderDate || "").localeCompare(a.lastOrderDate || "");
     });
     return result;
-  }, [clients, search, filter, sort, completeOrders]);
+  }, [clients, search, filter, sort, completeOrders, rfmReady, rfmFilter, rfmByKey]);
 
-  useEffect(() => { setPage(1); setExpanded(null); }, [search, filter, sort]);
+  useEffect(() => { setPage(1); setExpanded(null); }, [search, filter, sort, rfmFilter]);
   const pages = Math.max(1, Math.ceil(visible.length / PER_PAGE));
   const rows = visible.slice((page - 1) * PER_PAGE, page * PER_PAGE);
   const isPartial = Object.values(partial).some(Boolean);
@@ -237,6 +260,21 @@ export default function ClientsWorkspace() {
         ))}
       </section>
 
+      <section aria-label="Inteligência de clientes RFM" className="surface-card space-y-3 rounded-[24px] p-4 sm:p-5">
+        <h2 className="text-base font-black text-gray-950">Inteligência de clientes · RFM</h2>
+        <p className="text-xs leading-5 text-gray-600">Últimos 180 dias de pedidos concluídos e identificados por telefone. VIP: compra há menos de 30 dias, pelo menos 5 compras e R$ 200 em vendas. Em risco: 30 a 89 dias sem compra. Adormecidos: 90 dias ou mais dentro da janela.</p>
+        {!rfmReady ? <p role="status" className="text-sm text-amber-800">Classificação indisponível: não foi possível confirmar a cobertura dos clientes RFM. {rfmFilter !== "all" ? "Nenhum cliente será exibido para este segmento até uma consulta válida." : "Os filtros tradicionais continuam disponíveis."}</p> : <>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+            {RFM_SEGMENTS.map(segment => <button key={segment} type="button" aria-pressed={rfmFilter === segment} onClick={() => {setRfmFilter(segment); setFilter("all"); setSearch("");}} className={"min-h-16 rounded-xl border p-3 text-left " + (rfmFilter === segment ? "border-orange-500 bg-orange-50" : "border-[var(--line)] bg-white")}>
+              <span className="block text-xs font-semibold text-gray-600">{RFM_LABELS[segment]}</span>
+              <strong className="block text-lg tabular-nums">{rfmCounts[segment]}</strong>
+            </button>)}
+          </div>
+          <p className="text-xs text-gray-500">{rfm.length} clientes com compras identificadas na janela. Outros clientes não recebem classificação RFM.</p>
+        </>}
+        <button type="button" aria-pressed={rfmFilter === "all"} onClick={() => setRfmFilter("all")} className="text-sm font-bold text-[var(--brand)]">Todos os segmentos</button>
+        <p className="text-xs text-gray-500">R = recência, F = frequência, M = valor gasto. Cada indicador recebe uma nota de 1 a 5.</p>
+      </section>
       <section aria-label="Explorar clientes" className="surface-card space-y-4 rounded-[24px] p-4 sm:p-5">
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_210px]">
           <label className="relative min-w-0">
@@ -273,6 +311,7 @@ export default function ClientsWorkspace() {
           <div className="space-y-3">
             {rows.map(client => {
               const segment = segmentInfo(segmentCustomer(client, completeOrders));
+              const classification = rfmReady ? rfmByKey.get(client.key) : undefined;
               const opened = expanded === client.key;
               const panelId = "customer-hub-detail-" + client.key;
               return (
@@ -288,6 +327,7 @@ export default function ClientsWorkspace() {
                           <h2 className="truncate text-base font-black text-gray-950">{client.name}</h2>
                           <p className="mt-1 text-sm text-gray-600">{formatCustomerPhone(client.phone)}</p>
                           <span className={"mt-2 inline-flex rounded-lg px-2.5 py-1 text-xs font-bold " + segment.classes}>{segment.label}</span>
+                          {classification ? <p className="mt-2 text-xs font-bold text-orange-800">{RFM_LABELS[classification.segment]} · R{classification.r} F{classification.f} M{classification.m}</p> : null}
                         </div>
                       </div>
                       <div className="shrink-0 rounded-xl bg-orange-50 px-3 py-2 text-right">
@@ -311,6 +351,7 @@ export default function ClientsWorkspace() {
                       </div>
                     </div>
 
+                    {classification ? <p className="mt-3 text-xs text-gray-600">180 dias: {classification.recency} dias desde a última compra · {classification.frequency} compras · {formatMoney(classification.monetary)}</p> : null}
                     <div className="mt-4 flex flex-wrap gap-2">
                       <AdminButton variant="filter" aria-expanded={opened} aria-controls={panelId}
                         onClick={() => setExpanded(current => current === client.key ? null : client.key)}>
