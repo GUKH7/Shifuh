@@ -17,7 +17,7 @@ test("período personalizado recalcula comparação e série do gráfico", () =>
   assert.match(dashboard, /comparisonLabel: "vs\. período anterior"/);
   assert.match(dashboard, /previousStart = startOfDay\(addDays\(normalizedStart, -days\)\)/);
   assert.match(dashboard, /buildRevenueSeries\(validPeriodOrders, period, range\)/);
-  assert.match(dashboard, /\[orders, period, customStart, customEnd\]/);
+  assert.match(dashboard, /\[orders, period, customStart, customEnd, activeCounts\]/);
 });
 
 test("dashboard usa classes semânticas em vez de seletores estruturais", () => {

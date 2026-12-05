@@ -17,6 +17,7 @@ function load(name) {
 }
 const metrics = load("metrics");
 const {getSalesInsights} = load("insights");
+const {readReportRows} = load("report-pagination");
 const {summarizeSales, resolveSalesChannel, salesByChannel} = metrics;
 test("only completed non-test orders count as sales; cents and cancellation denominator", () => {
   const result = summarizeSales([{status:"done",total:0.1},{status:"done",total:0.2},{status:"pending",total:40},{status:"canceled",total:80},{status:"done",total:100,is_test:true}]);
@@ -47,4 +48,38 @@ test("commercial query is tenant-scoped, bounded, paginated and read-only", () =
   assert.match(source,/\.eq\("restaurant_id", restaurant\.id\)\.eq\("is_test", false\)/);
   assert.match(source,/getSalesInsights\(sales, now, complete\)/);
   assert.doesNotMatch(source,/\.insert\(|\.upsert\(|\.update\(|\.delete\(/);
+});
+
+const fakeOrders = n => Array.from({length:n},(_,i)=>({id:String(i+1).padStart(8,"0"),created_at:new Date(Date.UTC(2026,0,1,0,i)).toISOString(),status:"done",total:25}));
+const fakeReader = (rows, cap=500) => async ({after,limit,count}) => ({data:rows.filter(row=>after===null||row.id>after).slice(0,Math.min(limit,cap)),count:count?rows.length:null,error:null});
+test("reports read 2503 orders even with short server pages", async () => {
+  const rows=fakeOrders(2503);
+  const loaded=await readReportRows(fakeReader(rows,173));
+  assert.equal(loaded.length,2503);
+  assert.equal(new Set(loaded.map(row=>row.id)).size,2503);
+  assert.equal(loaded[0].id,rows.at(-1).id);
+  assert.equal(summarizeSales(loaded).revenue,62575);
+});
+test("empty and exact page boundary", async () => {
+  assert.deepEqual(await readReportRows(fakeReader([])),[]);
+  assert.equal((await readReportRows(fakeReader(fakeOrders(1000)))).length,1000);
+});
+test("reports reject truncation, duplicates, missing count, oversize and failed pages", async () => {
+  const rows=fakeOrders(1200);
+  await assert.rejects(readReportRows(async request=>({...await fakeReader(rows.slice(0,500))(request),count:request.count?1200:null})),/mudaram/);
+  await assert.rejects(readReportRows(async request=>({data:rows.slice(0,500),error:null,count:request.count?rows.length:null})),/repetidos/);
+  await assert.rejects(readReportRows(async()=>({data:[],error:null,count:null})),/quantidade/);
+  await assert.rejects(readReportRows(fakeReader(rows),{maxRows:1000}),/intervalo menor/);
+  await assert.rejects(readReportRows(async request=>request.after?{data:null,error:"network"}:fakeReader(rows)(request)),/todos os pedidos/);
+  await assert.rejects(readReportRows(fakeReader(rows),{isCanceled:()=>true}),/cancelada/);
+});
+test("reports are tenant-scoped and use keyset pages", () => {
+  for (const file of ["src/app/admin/(painel)/DashboardPeriodWorkspace.tsx","src/app/admin/(painel)/history/HistoryWorkspace.tsx"]) {
+    const source=fs.readFileSync(file,"utf8");
+    assert.match(source,/readReportRows</);
+    assert.match(source,/\.gt\("id", after\)/);
+    assert.match(source,/\.eq\("is_test", false\)/);
+    assert.match(source,/count: "exact"/);
+    assert.doesNotMatch(source,/orders\.length >= 1000/);
+  }
 });

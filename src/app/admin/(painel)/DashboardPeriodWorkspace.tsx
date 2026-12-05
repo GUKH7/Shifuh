@@ -48,6 +48,8 @@ import { getCurrentRestaurant } from "@/lib/supabase/restaurant";
 import { getStoreStatus } from "@/features/storefront/store-summary";
 import { isCompletedSale, resolveSalesChannel, salesByChannel, summarizeSales } from "@/features/management-intelligence/metrics";
 
+import { readReportRows } from "@/features/management-intelligence/report-pagination";
+
 type OrderStatus = "pending" | "preparing" | "delivering" | "done" | "canceled";
 type DashboardPeriod = "today" | "7d" | "30d" | "year" | "all" | "custom";
 type SourceKey = "ifood" | "whatsapp" | "storefront" | "counter" | "other";
@@ -391,7 +393,7 @@ function buildRevenueSeries(orders: OrderRow[], period: DashboardPeriod, range: 
 
   const dates = orders.map((order) => new Date(order.created_at)).filter((date) => Number.isFinite(date.getTime()));
   if (dates.length === 0) return [];
-  const first = new Date(Math.min(...dates.map((date) => date.getTime())));
+  const first = new Date(dates.reduce((min, date) => Math.min(min, date.getTime()), Infinity));
   return buildMonthlyRevenueSeries(orders, first, range.end);
 }
 
@@ -447,9 +449,16 @@ export default function DashboardPeriodWorkspace() {
   const [restaurantId, setRestaurantId] = useState("");
   const [dashboardClock, setDashboardClock] = useState(() => new Date());
   const [orders, setOrders] = useState<OrderRow[]>([]);
+  const [activeCounts, setActiveCounts] = useState({ preparing: 0, delivering: 0 });
+  const [loadedKey, setLoadedKey] = useState("");
+  const [refreshNotice, setRefreshNotice] = useState("");
+  const [reload, setReload] = useState(0);
   const [period, setPeriod] = useState<DashboardPeriod>("today");
   const [customStart, setCustomStart] = useState(() => toInputDate(addDays(new Date(), -6)));
   const [customEnd, setCustomEnd] = useState(() => toInputDate(new Date()));
+
+  const dayKey = toDateKey(dashboardClock);
+  const reportKey = JSON.stringify([restaurantId, period, customStart, customEnd, dayKey, reload]);
 
   useEffect(() => {
     const fetchDashboard = async () => {
@@ -467,19 +476,6 @@ export default function DashboardPeriodWorkspace() {
         setWorkHours(restaurant.work_hours || []);
         setRestaurantId(restaurant.id);
 
-        const { data, error } = await supabase
-          .from("orders")
-          .select("id, customer_name, total, status, created_at, display_number, external_source, is_test, address, order_items (product_name, quantity)")
-          .eq("restaurant_id", restaurant.id)
-          .eq("is_test", false)
-          .order("created_at", { ascending: false });
-
-        if (error) {
-          setErrorMsg(error.message);
-          return;
-        }
-
-        setOrders((data || []) as OrderRow[]);
       } catch (error) {
         console.error(error);
         setErrorMsg("Erro ao carregar o dashboard.");
@@ -497,27 +493,56 @@ export default function DashboardPeriodWorkspace() {
 
     let isRefreshing = false;
     let isMounted = true;
+    let lastStarted = 0;
+    let hasSnapshot = false;
+    const minInterval = period === "today" ? 5_000 : period === "7d" || period === "30d" ? 60_000 : 120_000;
 
     const refreshOrders = async () => {
-      if (isRefreshing) return;
+      if (!isMounted || isRefreshing || Date.now() - lastStarted < minInterval) return;
       isRefreshing = true;
-
+      lastStarted = Date.now();
       try {
-        const { data, error } = await supabase
-          .from("orders")
-          .select("id, customer_name, total, status, created_at, display_number, external_source, is_test, address, order_items (product_name, quantity)")
-          .eq("restaurant_id", restaurantId)
-          .eq("is_test", false)
-          .order("created_at", { ascending: false });
-
-        if (error) throw error;
-        if (isMounted) setOrders((data || []) as OrderRow[]);
+        const now = new Date();
+        const range = getPeriodRange(period, customStart, customEnd, now);
+        const lower = range.previousStart ?? range.start;
+        const upper = new Date(Math.min(now.getTime(), range.end.getTime()));
+        const [rows, preparing, delivering] = await Promise.all([
+          readReportRows<OrderRow>(async ({ after, limit, count }) => {
+            let query = supabase.from("orders")
+              .select("id, customer_name, total, status, created_at, display_number, external_source, is_test, address, order_items (product_name, quantity)", count ? { count: "exact" } : {})
+              .eq("restaurant_id", restaurantId).eq("is_test", false)
+              .lte("created_at", upper.toISOString()).order("id", { ascending: true }).limit(limit);
+            if (lower) query = query.gte("created_at", lower.toISOString());
+            if (after) query = query.gt("id", after);
+            const { data, error, count: total } = await query;
+            return { data: data as OrderRow[] | null, error, count: total };
+          }, { isCanceled: () => !isMounted }),
+          supabase.from("orders").select("id", { count: "exact", head: true }).eq("restaurant_id", restaurantId).eq("is_test", false).eq("status", "preparing"),
+          supabase.from("orders").select("id", { count: "exact", head: true }).eq("restaurant_id", restaurantId).eq("is_test", false).eq("status", "delivering"),
+        ]);
+        if (preparing.error || delivering.error || preparing.count === null || delivering.count === null) throw new Error("Não foi possível consultar pedidos em andamento.");
+        if (isMounted) {
+          setOrders(rows);
+          setActiveCounts({ preparing: preparing.count, delivering: delivering.count });
+          setLoadedKey(reportKey);
+          setErrorMsg("");
+          setRefreshNotice("");
+          hasSnapshot = true;
+        }
       } catch (error) {
-        console.warn("Falha ao atualizar o dashboard em tempo real:", error);
+        if (isMounted) {
+          const message = error instanceof Error ? error.message : "Falha ao consultar pedidos.";
+          if (hasSnapshot) setRefreshNotice("Última consulta completa mantida. Atualização falhou: " + message);
+          else {
+            setErrorMsg(message);
+            setLoadedKey(reportKey);
+          }
+        }
       } finally {
         isRefreshing = false;
       }
     };
+    void refreshOrders();
 
     const ordersChannel = supabase
       .channel(`dashboard-orders-${restaurantId}`)
@@ -559,7 +584,7 @@ export default function DashboardPeriodWorkspace() {
       void supabase.removeChannel(ordersChannel);
       void supabase.removeChannel(itemsChannel);
     };
-  }, [restaurantId, supabase]);
+  }, [restaurantId, supabase, period, customStart, customEnd, reportKey]);
 
   useEffect(() => {
     const intervalId = window.setInterval(() => setDashboardClock(new Date()), 60_000);
@@ -639,14 +664,14 @@ export default function DashboardPeriodWorkspace() {
       sourceTotal: sources.reduce((sum, source) => sum + source.count, 0),
       hourlyActivity,
       peakHour,
-      inKitchen: orders.filter((order) => order.status === "preparing").length,
-      onTheWay: orders.filter((order) => order.status === "delivering").length,
+      inKitchen: activeCounts.preparing,
+      onTheWay: activeCounts.delivering,
       recentOrders: periodOrders.slice(0, 5),
     };
-  }, [orders, period, customStart, customEnd]);
+  }, [orders, period, customStart, customEnd, activeCounts]);
 
-  if (loading) return <DashboardSkeleton />;
-  if (errorMsg) return <AdminErrorState description={errorMsg} />;
+  if (loading || (restaurantId && loadedKey !== reportKey)) return <DashboardSkeleton />;
+  if (errorMsg && !restaurantId) return <AdminErrorState description={errorMsg} />;
 
   const storeTone = {
     open: { shell: "border-emerald-100 bg-white", icon: "bg-emerald-500 text-white", title: "text-emerald-700", dot: "text-emerald-500", label: "Loja aberta", helper: "Recebendo pedidos" },
@@ -752,6 +777,8 @@ export default function DashboardPeriodWorkspace() {
         </section>
       ) : null}
 
+      {errorMsg ? <AdminErrorState description={errorMsg} onRetry={() => setReload(value => value + 1)} /> : <>
+      {refreshNotice ? <p role="status" className="text-sm text-amber-800">{refreshNotice}</p> : null}
       <section data-dashboard-metrics className="dashboard-metrics-grid grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         {dashboard.metrics.map((card) => <MetricCardView key={card.id} card={card} />)}
       </section>
@@ -759,7 +786,7 @@ export default function DashboardPeriodWorkspace() {
       <section aria-label="Resumo gerencial" className="surface-card rounded-3xl p-4 sm:p-5 space-y-3">
         <h2 className="text-base font-black text-gray-950">Resumo gerencial</h2>
         <p className="text-xs text-gray-600">Vendas concluídas não equivalem a recebimentos. Pedidos de teste são excluídos. Os dados são agrupados pela data de criação do pedido.</p>
-        {orders.length >= 1000 ? <p role="status" className="text-sm text-amber-800">O limite da consulta pode ter sido atingido. Os indicadores podem estar parciais; não use estes valores para fechamento de caixa.</p> : null}
+        <p className="text-xs text-gray-500">Relatórios extensos têm intervalo mínimo de atualização de até dois minutos.</p>
         <div className="grid gap-2 sm:grid-cols-2">
           <div><p className="text-xs text-gray-500">Pedidos em andamento</p><p className="font-black">{dashboard.salesSummary.open} · {formatMoney(dashboard.salesSummary.openValue)}</p></div>
           <div><p className="text-xs text-gray-500">Cancelamentos entre pedidos encerrados</p><p className="font-black">{(dashboard.salesSummary.cancellationRate * 100).toFixed(1)}%</p></div>
@@ -1000,6 +1027,7 @@ export default function DashboardPeriodWorkspace() {
           )}
         </article>
       </section>
+      </>}
     </AdminPageShell>
   );
 }
