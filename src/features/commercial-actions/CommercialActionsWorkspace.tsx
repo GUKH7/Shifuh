@@ -10,6 +10,8 @@ import { AdminErrorState, AdminPageSkeleton } from "@/components/ui/admin-page-s
 import { getCurrentRestaurant } from "@/lib/supabase/restaurant";
 import { getCommercialActions, type CommercialAction, type CommercialInput } from "./rules";
 import { getSalesInsights } from "@/features/management-intelligence/insights";
+import { getRfmActions } from "@/features/management-intelligence/rfm";
+import { loadRfmProfiles } from "@/features/management-intelligence/rfm-query";
 
 export default function CommercialActionsWorkspace() {
   const router = useRouter();
@@ -59,7 +61,9 @@ export default function CommercialActionsWorkspace() {
       }
       if (new Set(sales.map(row => row.id)).size !== sales.length) complete = false;
       if (!complete) setSalesNotice("Análise de vendas indisponível ou parcial. As recomendações de catálogo continuam disponíveis.");
-      setActions([...getCommercialActions(input), ...getSalesInsights(sales, now, complete)]);
+      const rfm = await loadRfmProfiles(client, restaurant.id, now).catch(() => null);
+      if (rfm === null) setSalesNotice(previous => [previous, "Análise de clientes RFM indisponível; as demais recomendações continuam disponíveis."].filter(Boolean).join(" "));
+      setActions([...getCommercialActions(input), ...getSalesInsights(sales, now, complete), ...getRfmActions(rfm ?? [], rfm !== null)]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Falha ao consultar oportunidades.");
     } finally { setLoading(false); }
