@@ -164,7 +164,7 @@ export default function ClientsWorkspace() {
         const profiles = buildCustomerProfiles(customersResult.rows, ordersResult.rows, accountsResult.rows, transactionsResult.rows);
         setClients(profiles);
         const keys = new Set(profiles.map(profile => profile.key));
-        const usableRfm = rfmResult !== null && !customersResult.truncated && !ordersResult.truncated && rfmResult.every(profile => keys.has(profile.key));
+        const usableRfm = rfmResult !== null && rfmResult.every(profile => keys.has(profile.key));
         setRfm(usableRfm ? rfmResult : []);
         setRfmReady(usableRfm);
         setPartial({ customers: customersResult.truncated, orders: ordersResult.truncated, accounts: accountsResult.truncated, transactions: transactionsResult.truncated });
@@ -193,7 +193,7 @@ export default function ClientsWorkspace() {
     const nameTerm = normalizeSearch(search);
     const phoneTerm = search.replace(/\D/g, "");
     const result = clients.filter(client => {
-      if (rfmReady && rfmFilter !== "all" && rfmByKey.get(client.key)?.segment !== rfmFilter) return false;
+      if (rfmFilter !== "all" && (!rfmReady || rfmByKey.get(client.key)?.segment !== rfmFilter)) return false;
       if (filter !== "all" && segmentCustomer(client, completeOrders) !== filter) return false;
       return !nameTerm || normalizeSearch(client.name).includes(nameTerm) ||
         (phoneTerm.length > 0 && client.phone.includes(phoneTerm));
@@ -263,16 +263,17 @@ export default function ClientsWorkspace() {
       <section aria-label="Inteligência de clientes RFM" className="surface-card space-y-3 rounded-[24px] p-4 sm:p-5">
         <h2 className="text-base font-black text-gray-950">Inteligência de clientes · RFM</h2>
         <p className="text-xs leading-5 text-gray-600">Últimos 180 dias de pedidos concluídos e identificados por telefone. VIP: compra há menos de 30 dias, pelo menos 5 compras e R$ 200 em vendas. Em risco: 30 a 89 dias sem compra. Adormecidos: 90 dias ou mais dentro da janela.</p>
-        {!rfmReady ? <p role="status" className="text-sm text-amber-800">Classificação indisponível: não foi possível confirmar a base completa. Os filtros tradicionais continuam disponíveis.</p> : <>
+        {!rfmReady ? <p role="status" className="text-sm text-amber-800">Classificação indisponível: não foi possível confirmar a cobertura dos clientes RFM. {rfmFilter !== "all" ? "Nenhum cliente será exibido para este segmento até uma consulta válida." : "Os filtros tradicionais continuam disponíveis."}</p> : <>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
             {RFM_SEGMENTS.map(segment => <button key={segment} type="button" aria-pressed={rfmFilter === segment} onClick={() => {setRfmFilter(segment); setFilter("all"); setSearch("");}} className={"min-h-16 rounded-xl border p-3 text-left " + (rfmFilter === segment ? "border-orange-500 bg-orange-50" : "border-[var(--line)] bg-white")}>
               <span className="block text-xs font-semibold text-gray-600">{RFM_LABELS[segment]}</span>
               <strong className="block text-lg tabular-nums">{rfmCounts[segment]}</strong>
             </button>)}
           </div>
-          <button type="button" aria-pressed={rfmFilter === "all"} onClick={() => setRfmFilter("all")} className="text-sm font-bold text-[var(--brand)]">Todos os segmentos</button>
           <p className="text-xs text-gray-500">{rfm.length} clientes com compras identificadas na janela. Outros clientes não recebem classificação RFM.</p>
         </>}
+        <button type="button" aria-pressed={rfmFilter === "all"} onClick={() => setRfmFilter("all")} className="text-sm font-bold text-[var(--brand)]">Todos os segmentos</button>
+        <p className="text-xs text-gray-500">R = recência, F = frequência, M = valor gasto. Cada indicador recebe uma nota de 1 a 5.</p>
       </section>
       <section aria-label="Explorar clientes" className="surface-card space-y-4 rounded-[24px] p-4 sm:p-5">
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_210px]">
