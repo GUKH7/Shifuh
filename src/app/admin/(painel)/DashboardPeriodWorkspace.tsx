@@ -46,6 +46,7 @@ import { AdminDatePicker } from "@/components/ui/admin-date-picker";
 import { AdminEmptyState, AdminErrorState, AdminPageSkeleton } from "@/components/ui/admin-page-states";
 import { getCurrentRestaurant } from "@/lib/supabase/restaurant";
 import { getStoreStatus } from "@/features/storefront/store-summary";
+import { isCompletedSale, resolveSalesChannel, salesByChannel, summarizeSales } from "@/features/management-intelligence/metrics";
 
 type OrderStatus = "pending" | "preparing" | "delivering" | "done" | "canceled";
 type DashboardPeriod = "today" | "7d" | "30d" | "year" | "all" | "custom";
@@ -59,6 +60,7 @@ type OrderRow = {
   created_at: string;
   display_number?: number | null;
   external_source?: string | null;
+  is_test?: boolean | null;
   address?: { fulfillment_type?: "delivery" | "pickup" | null } | null;
   order_items: Array<{ product_name?: string | null; quantity?: number | null }>;
 };
@@ -104,7 +106,7 @@ const SOURCE_META: Record<SourceKey, { label: string; color: string }> = {
   whatsapp: { label: "WhatsApp", color: "#f5a623" },
   storefront: { label: "Site próprio", color: "#35c2c0" },
   counter: { label: "Balcão", color: "#6b9ff8" },
-  other: { label: "Outros", color: "#c8d7df" },
+  other: { label: "Não identificado / outros", color: "#c8d7df" },
 };
 
 const DASHBOARD_PERIODS: Array<{ id: DashboardPeriod; label: string }> = [
@@ -306,13 +308,7 @@ function percentageChange(current: number, previous: number) {
 }
 
 function resolveSource(order: OrderRow): SourceKey {
-  const source = String(order.external_source || "").toLowerCase();
-  if (source.includes("ifood")) return "ifood";
-  if (source.includes("whatsapp")) return "whatsapp";
-  if (order.address?.fulfillment_type === "pickup") return "counter";
-  if (source.includes("site") || source.includes("store") || source.includes("web")) return "storefront";
-  if (!source) return "storefront";
-  return "other";
+  return resolveSalesChannel(order);
 }
 
 function buildDailyRevenueSeries(orders: OrderRow[], start: Date, end: Date): RevenuePoint[] {
@@ -473,8 +469,9 @@ export default function DashboardPeriodWorkspace() {
 
         const { data, error } = await supabase
           .from("orders")
-          .select("id, customer_name, total, status, created_at, display_number, external_source, address, order_items (product_name, quantity)")
+          .select("id, customer_name, total, status, created_at, display_number, external_source, is_test, address, order_items (product_name, quantity)")
           .eq("restaurant_id", restaurant.id)
+          .eq("is_test", false)
           .order("created_at", { ascending: false });
 
         if (error) {
@@ -508,8 +505,9 @@ export default function DashboardPeriodWorkspace() {
       try {
         const { data, error } = await supabase
           .from("orders")
-          .select("id, customer_name, total, status, created_at, display_number, external_source, address, order_items (product_name, quantity)")
+          .select("id, customer_name, total, status, created_at, display_number, external_source, is_test, address, order_items (product_name, quantity)")
           .eq("restaurant_id", restaurantId)
+          .eq("is_test", false)
           .order("created_at", { ascending: false });
 
         if (error) throw error;
@@ -579,33 +577,21 @@ export default function DashboardPeriodWorkspace() {
       ? orders.filter((order) => isInRange(order, range.previousStart, range.previousEnd))
       : [];
 
-    const summarize = (rows: OrderRow[]) => {
-      const valid = rows.filter((order) => order.status !== "canceled");
-      const revenue = valid.reduce((sum, order) => sum + Number(order.total || 0), 0);
-      return {
-        count: rows.length,
-        revenue,
-        ticket: valid.length > 0 ? revenue / valid.length : 0,
-        completed: rows.filter((order) => order.status === "done").length,
-        canceled: rows.filter((order) => order.status === "canceled").length,
-      };
-    };
-
-    const current = summarize(periodOrders);
-    const previous = summarize(previousOrders);
+    const current = summarizeSales(periodOrders);
+    const previous = summarizeSales(previousOrders);
     const changeFor = (currentValue: number, previousValue: number) => range.previousStart
       ? percentageChange(currentValue, previousValue)
       : null;
     const metricSuffix = range.shortLabel === "hoje" ? "hoje" : range.shortLabel;
     const metrics: MetricCard[] = [
-      { id: "revenue", label: `Faturamento (${metricSuffix})`, value: formatMoney(current.revenue), change: changeFor(current.revenue, previous.revenue), comparisonLabel: range.comparisonLabel, positiveIsGood: true, icon: CircleDollarSign, iconClass: "bg-orange-100 text-[var(--brand)]" },
+      { id: "revenue", label: `Vendas concluídas (${metricSuffix})`, value: formatMoney(current.revenue), change: changeFor(current.revenue, previous.revenue), comparisonLabel: range.comparisonLabel, positiveIsGood: true, icon: CircleDollarSign, iconClass: "bg-orange-100 text-[var(--brand)]" },
       { id: "orders", label: `Pedidos (${metricSuffix})`, value: String(current.count), change: changeFor(current.count, previous.count), comparisonLabel: range.comparisonLabel, positiveIsGood: true, icon: ShoppingBag, iconClass: "bg-[#fff0e8] text-[var(--brand)]" },
       { id: "ticket", label: "Ticket médio", value: formatMoney(current.ticket), change: changeFor(current.ticket, previous.ticket), comparisonLabel: range.comparisonLabel, positiveIsGood: true, icon: BarChart3, iconClass: "bg-amber-100 text-amber-600" },
       { id: "completed", label: "Pedidos concluídos", value: String(current.completed), change: changeFor(current.completed, previous.completed), comparisonLabel: range.comparisonLabel, positiveIsGood: true, icon: CheckCircle2, iconClass: "bg-emerald-100 text-emerald-600" },
       { id: "canceled", label: "Pedidos cancelados", value: String(current.canceled), change: changeFor(current.canceled, previous.canceled), comparisonLabel: range.comparisonLabel, positiveIsGood: false, icon: XCircle, iconClass: "bg-red-100 text-red-600" },
     ];
 
-    const validPeriodOrders = periodOrders.filter((order) => order.status !== "canceled");
+    const validPeriodOrders = periodOrders.filter(isCompletedSale);
     const productMap = new Map<string, number>();
     validPeriodOrders.forEach((order) => order.order_items?.forEach((item) => {
       const name = item.product_name?.trim();
@@ -645,6 +631,8 @@ export default function DashboardPeriodWorkspace() {
       metrics,
       periodOrders,
       periodRevenue: current.revenue,
+      salesSummary: current,
+      channels: salesByChannel(periodOrders),
       revenueSeries: buildRevenueSeries(validPeriodOrders, period, range),
       topProducts,
       sources,
@@ -768,11 +756,27 @@ export default function DashboardPeriodWorkspace() {
         {dashboard.metrics.map((card) => <MetricCardView key={card.id} card={card} />)}
       </section>
 
+      <section aria-label="Resumo gerencial" className="surface-card rounded-3xl p-4 sm:p-5 space-y-3">
+        <h2 className="text-base font-black text-gray-950">Resumo gerencial</h2>
+        <p className="text-xs text-gray-600">Vendas concluídas não equivalem a recebimentos. Pedidos de teste são excluídos. Os dados são agrupados pela data de criação do pedido.</p>
+        {orders.length >= 1000 ? <p role="status" className="text-sm text-amber-800">O limite da consulta pode ter sido atingido. Os indicadores podem estar parciais; não use estes valores para fechamento de caixa.</p> : null}
+        <div className="grid gap-2 sm:grid-cols-2">
+          <div><p className="text-xs text-gray-500">Pedidos em andamento</p><p className="font-black">{dashboard.salesSummary.open} · {formatMoney(dashboard.salesSummary.openValue)}</p></div>
+          <div><p className="text-xs text-gray-500">Cancelamentos entre pedidos encerrados</p><p className="font-black">{(dashboard.salesSummary.cancellationRate * 100).toFixed(1)}%</p></div>
+        </div>
+        <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+          <caption className="sr-only">Vendas por canal</caption>
+          <thead><tr className="text-gray-500"><th className="py-2">Canal</th><th>Concluídos</th><th>Vendas</th><th>Ticket</th></tr></thead>
+          <tbody>{dashboard.channels.map(row => <tr key={row.channel} className="border-t border-[var(--line)]"><td className="py-2 pr-2">{row.label}</td><td>{row.completed}</td><td>{formatMoney(row.revenue)}</td><td>{formatMoney(row.ticket)}</td></tr>)}</tbody>
+        </table></div>
+        <Link className="text-sm font-bold text-[var(--brand)]" href="/admin/commercial-actions">Consultar oportunidades comerciais</Link>
+      </section>
+
       <section data-dashboard-analytics className="dashboard-analytics-grid grid gap-4 border-t border-[var(--line)] pt-6 xl:grid-cols-12">
         <article className="surface-card rounded-3xl p-4 sm:p-5 xl:col-span-5">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <p className="text-base font-black text-gray-950">Faturamento</p>
+              <p className="text-base font-black text-gray-950">Vendas concluídas</p>
               <p className="mt-1 text-xs text-gray-400">Evolução das vendas no período</p>
             </div>
             <div className="text-right">
@@ -793,7 +797,7 @@ export default function DashboardPeriodWorkspace() {
                 <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: "#8c837c" }} minTickGap={20} />
                 <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: "#8c837c" }} tickFormatter={(value) => formatCompactMoney(Number(value))} />
                 <Tooltip formatter={(value) => formatMoney(Number(value))} contentStyle={{ borderRadius: 14, borderColor: "#eee3d9", boxShadow: "0 12px 30px rgba(63, 43, 29, 0.08)" }} />
-                <Area type="monotone" dataKey="revenue" name="Faturamento" stroke="#ff6a00" strokeWidth={3} fill="url(#dashboardRevenuePeriod)" activeDot={{ r: 5, fill: "#ff6a00", stroke: "#ffffff", strokeWidth: 2 }} />
+                <Area type="monotone" dataKey="revenue" name="Vendas concluídas" stroke="#ff6a00" strokeWidth={3} fill="url(#dashboardRevenuePeriod)" activeDot={{ r: 5, fill: "#ff6a00", stroke: "#ffffff", strokeWidth: 2 }} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -848,7 +852,7 @@ export default function DashboardPeriodWorkspace() {
 
         <article data-dashboard-card="sources" className="dashboard-sources-card surface-card p-4 sm:p-5 xl:col-span-4">
           <p className="text-base font-black text-gray-950">Fontes de pedidos</p>
-          <p className="dashboard-sources-description mt-1 text-xs text-gray-400">Origem dos pedidos válidos em {dashboard.range.label.toLowerCase()}</p>
+          <p className="dashboard-sources-description mt-1 text-xs text-gray-400">Origem dos pedidos concluídos em {dashboard.range.label.toLowerCase()}</p>
           {dashboard.sources.length === 0 ? (
             <AdminEmptyState compact className="dashboard-card-body dashboard-analytics-empty" title="Nenhum pedido registrado" description="Altere o período ou aguarde novos pedidos." />
           ) : (

@@ -9,16 +9,19 @@ import { AdminPageHeader, AdminPageShell } from "@/components/ui/admin-primitive
 import { AdminErrorState, AdminPageSkeleton } from "@/components/ui/admin-page-states";
 import { getCurrentRestaurant } from "@/lib/supabase/restaurant";
 import { getCommercialActions, type CommercialAction, type CommercialInput } from "./rules";
+import { getSalesInsights } from "@/features/management-intelligence/insights";
 
 export default function CommercialActionsWorkspace() {
   const router = useRouter();
   const [actions, setActions] = useState<CommercialAction[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [salesNotice, setSalesNotice] = useState("");
 
   const reload = useCallback(async () => {
     setLoading(true);
     setError("");
+    setSalesNotice("");
     try {
       const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
       const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -38,7 +41,14 @@ export default function CommercialActionsWorkspace() {
         categories: categories.data ?? [],
         products: products.data ?? [],
       };
-      setActions(getCommercialActions(input));
+      const now = Date.now();
+      const { data: sales, error: salesError } = await client.from("orders").select("status,total,created_at,is_test")
+        .eq("restaurant_id", restaurant.id).eq("is_test", false)
+        .gte("created_at", new Date(now - 60 * 86_400_000).toISOString())
+        .lte("created_at", new Date(now).toISOString()).order("created_at", { ascending: false }).limit(1000);
+      const complete = !salesError && Array.isArray(sales) && sales.length < 1000;
+      if (!complete) setSalesNotice("Análise de vendas indisponível ou parcial. As recomendações de catálogo continuam disponíveis.");
+      setActions([...getCommercialActions(input), ...getSalesInsights(sales ?? [], now, complete)]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Falha ao consultar oportunidades.");
     } finally { setLoading(false); }
@@ -55,6 +65,7 @@ export default function CommercialActionsWorkspace() {
     <AdminPageShell className="space-y-6 pb-24">
       <AdminPageHeader title="Ações comerciais" description="Oportunidades práticas para revisar sua loja e planejar vendas, sem alterações automáticas." icon={<Lightbulb size={22}/>}
         action={<button type="button" onClick={() => void reload()} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-[var(--line)] px-4 text-sm font-bold sm:w-auto"><RefreshCw size={16}/> Atualizar</button>}/>
+      {salesNotice ? <p role="status" className="text-sm text-amber-800">{salesNotice}</p> : null}
       <section aria-labelledby="commercial-priority-title" className="space-y-3">
         <h2 id="commercial-priority-title" className="text-lg font-black text-gray-950">Pontos de atenção</h2>
         {urgent.length === 0 ? <div className="surface-card rounded-[24px] p-5 text-sm text-gray-600" role="status">Nenhuma pendência identificada com os dados consultados. Confira as ideias abaixo para continuar evoluindo suas vendas.</div> : null}

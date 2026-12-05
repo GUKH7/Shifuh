@@ -26,6 +26,7 @@ import { useToast } from "@/components/ui/toast-provider";
 import { OrderStatusBadge } from "@/components/ui/order-status-badge";
 import { AdminEmptyState, AdminErrorState } from "@/components/ui/admin-page-states";
 import { getOrderStatusLabel } from "@/lib/order-status";
+import { completedSalesValue, summarizeSales } from "@/features/management-intelligence/metrics";
 import {
   AdminButton,
   AdminInput,
@@ -61,6 +62,7 @@ type HistoryOrder = {
   discount: number;
   status: "pending" | "preparing" | "delivering" | "done" | "canceled";
   payment_method: string;
+  is_test?: boolean | null;
   display_number?: number | null;
   created_at: string;
   order_items?: HistoryOrderItem[] | null;
@@ -341,9 +343,10 @@ export function HistoryWorkspace() {
         const { data, error } = await supabase
           .from("orders")
           .select(
-            "id, customer_name, customer_phone, total, subtotal, delivery_fee, discount, status, payment_method, display_number, created_at, order_items (*)",
+            "id, customer_name, customer_phone, total, subtotal, delivery_fee, discount, status, payment_method, is_test, display_number, created_at, order_items (*)",
           )
           .eq("restaurant_id", restaurant.id)
+          .eq("is_test", false)
           .order("created_at", { ascending: false });
 
         if (error) {
@@ -448,7 +451,7 @@ export function HistoryWorkspace() {
 
       if (current) {
         current.orders.push(order);
-        current.total += Number(order.status === "canceled" ? 0 : order.total || 0);
+        current.total += completedSalesValue(order);
         return;
       }
 
@@ -456,7 +459,7 @@ export function HistoryWorkspace() {
         key,
         label: getDayLabel(order.created_at),
         orders: [order],
-        total: Number(order.status === "canceled" ? 0 : order.total || 0),
+        total: completedSalesValue(order),
       });
     });
 
@@ -498,15 +501,8 @@ export function HistoryWorkspace() {
   ]);
 
   const summary = useMemo(() => {
-    const validOrders = visibleOrders.filter((order) => order.status !== "canceled");
-    const value = validOrders.reduce((sum, order) => sum + Number(order.total || 0), 0);
-
-    return {
-      count: visibleOrders.length,
-      value,
-      average: validOrders.length ? value / validOrders.length : 0,
-      canceled: visibleOrders.filter((order) => order.status === "canceled").length,
-    };
+    const metrics = summarizeSales(visibleOrders);
+    return { count: metrics.count, value: metrics.revenue, average: metrics.ticket, canceled: metrics.canceled, open: metrics.open, openValue: metrics.openValue };
   }, [visibleOrders]);
 
   const activeFiltersCount = [
@@ -722,10 +718,11 @@ export function HistoryWorkspace() {
           </div>
         )}
 
+        <p className="text-xs text-gray-600">Totais de vendas consideram somente pedidos concluídos; não representam recebimentos. Em andamento: {summary.open} · {formatMoney(summary.openValue)}. {orders.length >= 1000 ? "A consulta pode estar parcial devido ao limite de registros." : ""}</p>
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           {[
             { label: "Pedidos", value: String(summary.count), icon: <ClipboardList key="orders" size={18} />, tone: "bg-orange-50 text-[var(--brand)]" },
-            { label: "Vendas", value: formatMoney(summary.value), icon: <WalletCards key="sales" size={18} />, tone: "bg-emerald-50 text-emerald-600" },
+            { label: "Vendas concluídas", value: formatMoney(summary.value), icon: <WalletCards key="sales" size={18} />, tone: "bg-emerald-50 text-emerald-600" },
             { label: "Ticket médio", value: formatMoney(summary.average), icon: <ReceiptText key="ticket" size={18} />, tone: "bg-blue-50 text-blue-600" },
             { label: "Cancelados", value: String(summary.canceled), icon: <CircleX key="canceled" size={18} />, tone: "bg-red-50 text-red-600" },
           ].map((metric) => (
