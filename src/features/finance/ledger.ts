@@ -5,7 +5,7 @@ export type Category = { id: string; name: string; kind: Kind };
 export type Movement = { id: string; date: string; accountId: string; categoryId: string; kind: Kind; cents: number; description: string };
 export type Ledger = { accounts: Account[]; categories: Category[]; movements: Movement[] };
 export const DEMO_START = "2026-12-01";
-export const DEMO_END = "2026-12-31";
+export const DEMO_END = "2027-02-28";
 const MAX_CENTS = 100_000_000;
 const MAX_MOVEMENTS = 10_000;
 const MAX_LOOKUPS = 100;
@@ -54,7 +54,7 @@ export function addMovement(ledger: Ledger, input: Movement): Ledger {
   return { ...ledger, movements: [...ledger.movements, { ...input, description: label(input.description, 120) }] };
 }
 export function cashReport(ledger: Ledger, start: string, end: string) {
-  if (!validDate(start) || !validDate(end) || start > end) throw new Error("Selecione um período válido dentro de dezembro de 2026.");
+  if (!validDate(start) || !validDate(end) || start > end) throw new Error("Selecione um período válido entre dezembro de 2026 e fevereiro de 2027.");
   const accountBalances = ledger.accounts.map(a => ({ ...a, balance: a.openingCents }));
   const balances = new Map(accountBalances.map(a => [a.id, a]));
   let opening = accountBalances.reduce((sum, a) => sum + a.openingCents, 0);

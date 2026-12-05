@@ -5,6 +5,8 @@ import { Wallet, Plus, RefreshCw } from "lucide-react";
 import { AdminPageShell, AdminPageHeader, AdminInput, AdminSelect, AdminButton } from "@/components/ui/admin-primitives";
 import { addAccount, addCategory, addMovement, cashReport, demoLedger, parseCents, DEMO_START, DEMO_END, type AccountKind, type Kind } from "./ledger";
 
+import PlanningWorkspace from "./PlanningWorkspace";
+
 const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dateLabel = (date: string) => date.split("-").reverse().join("/");
 const kindLabel = (kind: Kind) => kind === "income" ? "Receita" : "Despesa";
@@ -13,6 +15,8 @@ const initialDate = "2026-12-05";
 
 export default function FinanceWorkspace() {
   const [ledger, setLedger] = useState(demoLedger);
+  const [tab,setTab]=useState<"planning"|"cash">("planning");
+  const [demoKey,setDemoKey]=useState(0);
   const [start, setStart] = useState(DEMO_START);
   const [end, setEnd] = useState(initialDate);
   const [kind, setKind] = useState<Kind>("income");
@@ -53,7 +57,7 @@ export default function FinanceWorkspace() {
     setCategoryName("");
   });
   const reset = () => {
-    setLedger(demoLedger()); setStart(DEMO_START); setEnd(initialDate); setKind("income");
+    setDemoKey(k=>k+1); setTab("planning"); setLedger(demoLedger()); setStart(DEMO_START); setEnd(initialDate); setKind("income");
     setAccountId("cash"); setCategoryId("sales"); setDate(initialDate); setDescription(""); setAmount("");
     setAccountName(""); setAccountKind("cash"); setOpening("0"); setCategoryName(""); setCategoryKind("expense");
     setFeedback(null); setResetRequested(false); setPage(0);
@@ -64,11 +68,14 @@ export default function FinanceWorkspace() {
       action={<AdminButton variant="secondary" onClick={()=>setResetRequested(true)}><RefreshCw size={16}/> Restaurar exemplo</AdminButton>}/>
     <div role="note" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><strong>Ambiente demonstrativo — dados fictícios.</strong> Tudo permanece na memória desta tela e é perdido ao recarregar ou sair. Não informe dados reais; não há integração com pedidos, banco, iFood ou pagamentos.</div>
     {resetRequested && <div className="surface-card space-y-2 rounded-2xl p-4"><p>Descartar as alterações demonstrativas?</p><div className="flex gap-2"><AdminButton onClick={reset}>Restaurar</AdminButton><AdminButton variant="secondary" onClick={()=>setResetRequested(false)}>Cancelar</AdminButton></div></div>}
+    <nav aria-label="Áreas financeiras" className="flex flex-wrap gap-2"><AdminButton variant={tab==="planning"?"primary":"secondary"} aria-pressed={tab==="planning"} onClick={()=>setTab("planning")}>Planejamento</AdminButton><AdminButton variant={tab==="cash"?"primary":"secondary"} aria-pressed={tab==="cash"} onClick={()=>setTab("cash")}>Caixa e cadastros</AdminButton></nav>
+    <div hidden={tab!=="planning"}><PlanningWorkspace key={demoKey} ledger={ledger} onLedger={setLedger}/></div>
+    <div hidden={tab!=="cash"} className="space-y-5">
     <section aria-label="Período" className="surface-card grid gap-3 rounded-2xl p-4 sm:grid-cols-2">
       <label className="space-y-1 text-sm font-semibold">Início<AdminInput type="date" min={DEMO_START} max={DEMO_END} value={start} onChange={e=>{setStart(e.target.value);setPage(0);}}/></label>
       <label className="space-y-1 text-sm font-semibold">Fim<AdminInput type="date" min={DEMO_START} max={DEMO_END} value={end} onChange={e=>{setEnd(e.target.value);setPage(0);}}/></label>
     </section>
-    {!report ? <p role="alert" className="text-sm text-red-700">Selecione um período válido em dezembro de 2026.</p> : <>
+    {!report ? <p role="alert" className="text-sm text-red-700">Selecione um período válido entre dezembro de 2026 e fevereiro de 2027.</p> : <>
       <section aria-label="Resumo financeiro" className="surface-card space-y-4 rounded-3xl p-5">
         <p className="text-sm text-gray-500">Saldo demonstrativo em {dateLabel(end)}</p>
         <p className="break-words text-3xl font-black tabular-nums text-gray-950 sm:text-4xl">{money(report.balance)}</p>
@@ -124,5 +131,6 @@ export default function FinanceWorkspace() {
       {report.movements.length===0?<p className="text-sm text-gray-500">Sem movimentações.</p>:report.movements.slice(page*20,page*20+20).map(m=><article key={m.id} className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--line)] py-2"><div className="min-w-0"><p className="break-words font-semibold">{m.description}</p><p className="break-words text-xs text-gray-500">{dateLabel(m.date)} · {ledger.accounts.find(a=>a.id===m.accountId)?.name} · {ledger.categories.find(c=>c.id===m.categoryId)?.name}</p></div><strong className={m.kind==="income"?"text-emerald-700":"text-red-700"}>{m.kind==="income"?"+":"−"} {money(m.cents)}</strong></article>)}
       {report.movements.length>20 && <div className="flex flex-wrap items-center gap-2"><AdminButton variant="secondary" disabled={page===0} onClick={()=>setPage(p=>Math.max(0,p-1))}>Anterior</AdminButton><span className="text-sm">Página {page+1} de {Math.ceil(report.movements.length/20)}</span><AdminButton variant="secondary" disabled={(page+1)*20>=report.movements.length} onClick={()=>setPage(p=>p+1)}>Próxima</AdminButton></div>}
     </section>}
+    </div>
   </AdminPageShell>;
 }
