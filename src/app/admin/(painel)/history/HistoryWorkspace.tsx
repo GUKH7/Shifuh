@@ -358,6 +358,8 @@ export function HistoryWorkspace() {
         if (period === "30d") lower.setDate(lower.getDate()-29);
         if (period === "year") lower.setMonth(0,1);
         const hasCustom = period === "custom" && !!customStartDate && !!customEndDate;
+        if (period === "custom" && !hasCustom) throw new Error("Informe as duas datas do período personalizado.");
+        if (hasCustom && customStartDate > customEndDate) throw new Error("A data inicial deve ser anterior à data final.");
         const start = hasCustom ? new Date(customStartDate + "T00:00:00") : period === "all" || period === "custom" ? null : lower;
         const end = hasCustom ? new Date(customEndDate + "T23:59:59.999") : now;
         const upper = new Date(Math.min(now.getTime(), end.getTime()));
@@ -373,7 +375,7 @@ export function HistoryWorkspace() {
         }, { isCanceled: () => !mounted });
         if (mounted) setOrders(rows);
       } catch (error) {
-        if (mounted) setErrorMsg(error instanceof Error ? error.message : "Erro ao carregar o histórico.");
+        if (mounted) { setErrorMsg(error instanceof Error ? error.message : "Erro ao carregar o histórico."); setFiltersOpen(true); }
       } finally {
         if (mounted) { setLoading(false); setLoadedKey(reportKey); }
       }
@@ -889,11 +891,9 @@ export function HistoryWorkspace() {
                                       })}
                                     </div>
                                   )}
-                                  </>}
-      </section>
+                                </section>
 
-                                {!errorMsg && (
-      <section className="rounded-2xl border border-[var(--line)] bg-white p-4">
+                                <section className="rounded-2xl border border-[var(--line)] bg-white p-4">
                                   <h3 className="text-sm font-black text-gray-950">Resumo do pedido</h3>
                                   <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-1">
                                     {[
@@ -954,8 +954,8 @@ export function HistoryWorkspace() {
             </div>
           )}
         </div>
+        </>}
       </section>
-      )}
     </AdminPageShell>
   );
 }
