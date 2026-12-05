@@ -3,7 +3,10 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { AdminButton, AdminInput, AdminSelect } from "@/components/ui/admin-primitives";
 import { addMovement, parseCents, type Ledger } from "./ledger";
-import { addRule, confirmBill, demoPlan, dueDate, monthlyBills, MONTHS, projectMonth, settleBill, type Assumptions, type Bill, type Direction, type Nature } from "./planning";
+import { addRule, confirmBill, demoPlan, dueDate, monthlyBills, MONTHS, projectMonth, saveBill, type Assumptions, type Bill, type Direction, type Nature } from "./planning";
+
+import { linkedOrder, monthlyClosing, outstanding, partialSettlement, reversal, type LinkedOrder, type Closing } from "./cycle2";
+import LocalPersistence from "./LocalPersistence";
 
 const money = (cents:number|null) => cents===null?"—":(cents/100).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
 const amountText=(cents:number)=> (cents/100).toFixed(2).replace(".",",");
@@ -11,30 +14,41 @@ const monthLabel=(m:string)=>m.split("-").reverse().join("/");
 const natureLabel:Record<Nature,string>={fixed:"Fixa",variable:"Variável",occasional:"Eventual"};
 const initial=(month:string):Assumptions=>({budgetRevenue:6000000,salesToDate:month==="2026-12"?4000000:0,elapsedDays:month==="2026-12"?20:0,operatingDays:Math.min(26,Number(dueDate(month,31).slice(-2))),targetMargin:20,ticketCents:3500});
 
-function BillRow({bill,month,ledger,onConfirm,onSettle}:{bill:Bill;month:string;ledger:Ledger;onConfirm:(id:string,raw:string)=>void;onSettle:(id:string,account:string,date:string)=>void}) {
+function BillRow({bill,month,ledger,onConfirm,onSettle,onReverse,closed}:{bill:Bill;month:string;ledger:Ledger;onConfirm:(id:string,raw:string)=>void;onSettle:(id:string,account:string,date:string,raw:string)=>void;onReverse:(id:string,movement:string,date:string)=>void;closed:boolean}) {
   const [amount,setAmount]=useState(amountText(bill.actual??bill.estimate));
   const [account,setAccount]=useState(ledger.accounts[0]?.id??"");
   const [date,setDate]=useState(bill.due);
+  const [payment,setPayment]=useState(amountText(outstanding(bill)));
+  const [reverseDate,setReverseDate]=useState(bill.due);
   return <article className="min-w-0 rounded-xl border border-[var(--line)] p-3 space-y-2">
     <div className="flex flex-wrap justify-between gap-2"><div className="min-w-0"><p className="break-words font-bold">{bill.description}</p><p className="text-xs text-gray-500">{natureLabel[bill.nature]} · Vence {bill.due.split("-").reverse().join("/")}</p></div><strong className="text-sm">{money(bill.actual??bill.estimate)}</strong></div>
-    <p className="text-xs text-gray-600">{bill.settled?"Liquidada":bill.actual===null?"Valor estimado — confirmar":"Valor definido — não liquidada"} · Orçamento {money(bill.estimate)}</p>
+    <p className="text-xs text-gray-600">{bill.settled?"Liquidada":bill.actual===null?"Valor estimado — confirmar":"Valor definido — não liquidada"} · Orçamento {money(bill.estimate)} · Pendente {money(outstanding(bill,bill.estimate))}</p>
     {!bill.settled&&<details className="text-sm">
       <summary className="cursor-pointer font-bold text-[var(--brand)]">Atualizar ou liquidar</summary>
-      <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();onConfirm(bill.id,amount);}}>
+      {!closed&&!bill.locked&&<form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();onConfirm(bill.id,amount);}}>
         <label className="min-w-0 flex-1">Valor real (R$)<AdminInput required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/></label><AdminButton type="submit" variant="secondary">Confirmar</AdminButton>
-      </form>
-      <form className="mt-2 grid gap-2 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();onSettle(bill.id,account,date);}}>
+      </form>}
+      <form className="mt-2 grid gap-2 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();onSettle(bill.id,account,date,payment);}}>
         <label>Conta financeira<AdminSelect value={account} onChange={e=>setAccount(e.target.value)}>{ledger.accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</AdminSelect></label>
         <label>Data da liquidação<AdminInput type="date" required min="2026-12-01" max="2027-02-28" value={date} onChange={e=>setDate(e.target.value)}/></label>
-        <AdminButton type="submit" disabled={bill.actual===null||bill.actual<=0||!account}>{bill.kind==="expense"?"Registrar pagamento integral":"Registrar recebimento integral"}</AdminButton>
+        <label>Valor a liquidar (R$)<AdminInput required inputMode="decimal" value={payment} onChange={e=>setPayment(e.target.value)}/></label>
+        <AdminButton type="submit" disabled={bill.actual===null||outstanding(bill)<=0||!account}>{bill.kind==="expense"?"Registrar pagamento":"Registrar recebimento"}</AdminButton>
       </form>
       <p className="mt-2 text-xs text-gray-500">Liquidação lança no caixa uma única vez. Não registre novamente na aba Caixa. Competência: {monthLabel(month)}.</p>
     </details>}
+    {ledger.movements.some(m=>m.billId===bill.id&&!m.reversalOf&&!ledger.movements.some(r=>r.reversalOf===m.id))&&<details className="text-sm"><summary className="cursor-pointer font-bold">Liquidações e estornos</summary><label>Data do estorno<AdminInput type="date" min="2026-12-01" max="2027-02-28" value={reverseDate} onChange={e=>setReverseDate(e.target.value)}/></label>{ledger.movements.filter(m=>m.billId===bill.id&&!m.reversalOf&&!ledger.movements.some(r=>r.reversalOf===m.id)).map(m=><div key={m.id} className="flex flex-wrap items-center gap-2 py-2"><span>{m.date} · {money(m.cents)}</span><AdminButton variant="secondary" onClick={()=>onReverse(bill.id,m.id,reverseDate)}>Estornar</AdminButton></div>)}</details>}
   </article>;
 }
 
 export default function PlanningWorkspace({ledger,onLedger}:{ledger:Ledger;onLedger:(next:Ledger)=>void}) {
   const [plan,setPlan]=useState(demoPlan);
+  const [orders,setOrders]=useState<LinkedOrder[]>([]);
+  const [closings,setClosings]=useState<Closing[]>([]);
+  const [orderId,setOrderId]=useState("");
+  const [gross,setGross]=useState("");
+  const [fee,setFee]=useState("0");
+  const [payoutDay,setPayoutDay]=useState("15");
+  const [attest,setAttest]=useState(false);
   const [month,setMonth]=useState<string>("2026-12");
   const [assumptions,setAssumptions]=useState<Record<string,Assumptions>>({});
   const [kind,setKind]=useState<Direction>("expense");
@@ -47,33 +61,52 @@ export default function PlanningWorkspace({ledger,onLedger}:{ledger:Ledger;onLed
   const [filter,setFilter]=useState<"all"|Direction>("all");
   const [feedback,setFeedback]=useState<{text:string;error:boolean}|null>(null);
   const a=assumptions[month]??initial(month);
+  const closing=closings.find(c=>c.month===month);
   const bills=useMemo(()=>monthlyBills(plan,month),[plan,month]);
   const report=useMemo(()=>{try{return projectMonth(bills,a);}catch{return null;}},[bills,a]);
-  const change=(field:keyof Assumptions,value:number)=>setAssumptions(prev=>({...prev,[month]:{...(prev[month]??initial(month)),[field]:value}}));
+  const change=(field:keyof Assumptions,value:number)=>!closing&&setAssumptions(prev=>({...prev,[month]:{...(prev[month]??initial(month)),[field]:value}}));
   const execute=(fn:()=>void)=>{try{fn();setFeedback({text:"Alteração aplicada à simulação.",error:false});}catch(error){setFeedback({text:error instanceof Error?error.message:"Não foi possível concluir.",error:true});}};
   const options=ledger.categories.filter(c=>c.kind===kind);
   const category=options.some(c=>c.id===categoryId)?categoryId:options[0]?.id??"";
   const submit=(e:FormEvent<HTMLFormElement>)=>{e.preventDefault();execute(()=>{
+    if(closing || (recurring&&nature!=="occasional"&&closings.some(c=>c.month>=month)))throw new Error("Competência fechada.");
     if(!category)throw new Error("Crie uma categoria na aba Caixa.");
     setPlan(addRule(plan,{id:crypto.randomUUID(),description,kind,nature,estimate:parseCents(estimate,true),firstMonth:month,dueDay:Number(dueDay),recurring:nature!=="occasional"&&recurring,categoryId:category}));
     setDescription("");setEstimate("");
   });};
-  const confirm=(id:string,raw:string)=>execute(()=>setPlan(confirmBill(plan,month,id,parseCents(raw,true))));
-  const settle=(id:string,account:string,date:string)=>execute(()=>{
-    const next=settleBill(plan,month,id,account,date);
+  const confirm=(id:string,raw:string)=>execute(()=>{if(closing)throw new Error("Competência fechada.");setPlan(confirmBill(plan,month,id,parseCents(raw,true)));});
+  const settle=(id:string,account:string,date:string,raw:string)=>execute(()=>{
+    const bill=bills.find(b=>b.id===id);if(!bill)throw new Error("Conta não encontrada.");
+    const next=partialSettlement(bill,parseCents(raw),crypto.randomUUID(),account,date);
     const nextLedger=addMovement(ledger,next.movement);
-    onLedger(nextLedger);setPlan(next.plan);
+    onLedger(nextLedger);setPlan(saveBill(plan,next.bill));
   });
+  const reverse=(id:string,movementId:string,date:string)=>execute(()=>{
+    const bill=bills.find(b=>b.id===id);const original=ledger.movements.find(m=>m.id===movementId);
+    if(!bill||!original)throw new Error("Liquidação não encontrada.");
+    const next=reversal(bill,original,ledger.movements,crypto.randomUUID(),date);
+    const nextLedger=addMovement(ledger,next.movement);onLedger(nextLedger);setPlan(saveBill(plan,next.bill));
+  });
+  const link=(e:FormEvent<HTMLFormElement>)=>{e.preventDefault();execute(()=>{
+    if(closing)throw new Error("Competência fechada.");
+    const order=linkedOrder(orders,{id:orderId.trim(),month,gross:parseCents(gross),fees:parseCents(fee,true),dueDay:Number(payoutDay)});
+    let next=addRule(plan,{id:"order-"+order.id,description:"Repasse fictício "+order.id,kind:"income",nature:"occasional",categoryId:"sales",estimate:order.net,firstMonth:month,dueDay:order.dueDay,recurring:false});
+    const net=monthlyBills(next,month).find(b=>b.ruleId==="order-"+order.id)!;
+    next=saveBill(next,{...net,locked:true});
+    if(order.fees>0){next=addRule(next,{id:"fee-"+order.id,description:"Taxa retida fictícia "+order.id,kind:"expense",nature:"variable",categoryId:"fees",estimate:order.fees,firstMonth:month,dueDay:order.dueDay,recurring:false});const tax=monthlyBills(next,month).find(b=>b.ruleId==="fee-"+order.id)!;next=saveBill(next,{...tax,actual:order.fees,paid:order.fees,settled:true,locked:true});}
+    setPlan(next);setOrders([...orders,order]);setOrderId("");setGross("");setFee("0");
+  });};
+  const close=()=>execute(()=>{if(closing)throw new Error("Mês já fechado.");if(a.operatingDays>Number(dueDate(month,31).slice(-2)))throw new Error("Dias de funcionamento inválidos.");setClosings([...closings,monthlyClosing(month,bills,orders,a,attest)]);setAttest(false);});
   return <div className="space-y-4">
     <section className="surface-card space-y-3 rounded-2xl p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-black">Planejamento mensal</h2><label className="text-sm">Mês <AdminSelect value={month} onChange={e=>{setMonth(e.target.value);setFeedback(null);}}>{MONTHS.map(m=><option key={m} value={m}>{monthLabel(m)}</option>)}</AdminSelect></label></div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-black">Planejamento mensal</h2><label className="text-sm">Mês <AdminSelect value={month} onChange={e=>{setMonth(e.target.value);setFeedback(null);setAttest(false);}}>{MONTHS.map(m=><option key={m} value={m}>{monthLabel(m)}</option>)}</AdminSelect></label></div>
       <p className="text-xs text-gray-500">Valores fictícios por competência. Contas recorrentes aparecem automaticamente em cada mês. Orçamento não é pagamento.</p>
       {report&&<><p className="text-xs text-gray-500">Resultado gerencial projetado</p><p className={"break-words text-3xl font-black "+((report.result??0)<0?"text-red-700":"text-gray-950")}>{money(report.result)}</p><p className="text-sm">Margem projetada: {report.margin===null?"—":report.margin.toFixed(1).replace(".",",")+"%"}</p><div className="grid grid-cols-2 gap-2 lg:grid-cols-4">{[{label:"Vendas projetadas",value:report.forecastRevenue},{label:"Despesas projetadas",value:report.forecastExpense},{label:"A pagar (inclui estimativas)",value:report.payable},{label:"A receber",value:report.receivable}].map(m=><div key={m.label} className="rounded-xl border border-[var(--line)] p-3 min-w-0"><p className="text-xs text-gray-500">{m.label}</p><p className="break-words font-bold">{money(m.value)}</p></div>)}</div></>}
       {!report&&<p role="alert" className="text-sm text-red-700">Revise os valores e dias informados. Dias transcorridos não podem exceder os dias de funcionamento.</p>}
       <p className="text-xs text-gray-500">Estimativa gerencial, não lucro contábil. Não inclui estoque, depreciação nem despesas omitidas. Recebíveis já incluídos nas vendas não são somados novamente.</p>
     </section>
     <section className="surface-card space-y-3 rounded-2xl p-4">
-      <h2 className="text-lg font-black">Premissas e metas</h2>
+      <h2 className="text-lg font-black">Premissas e metas</h2>{closing&&<p role="status" className="text-sm font-bold">Competência fechada; valores de resultado congelados. Liquidações continuam permitidas.</p>}
       <p className="text-xs text-gray-500">Informe todas as vendas do mês até a data simulada, inclusive as ainda não recebidas. Vendas e despesas avulsas do caixa não alimentam o orçamento automaticamente.</p>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         {([{field:"budgetRevenue",label:"Orçamento de vendas (R$)"},{field:"salesToDate",label:"Vendas realizadas (R$)"},{field:"ticketCents",label:"Ticket médio (R$)"}] as const).map(x=><label key={x.field} className="min-w-0 text-sm">{x.label}<AdminInput type="number" min="0" max="1000000" step="0.01" value={a[x.field]/100} onChange={e=>change(x.field,Math.round(Number(e.target.value)*100))}/></label>)}
@@ -102,11 +135,22 @@ export default function PlanningWorkspace({ledger,onLedger}:{ledger:Ledger;onLed
       </form>
     </section>
     <section className="surface-card space-y-3 rounded-2xl p-4">
+      <h2 className="text-lg font-black">Pedidos e repasses fictícios</h2>
+      <p className="text-xs text-gray-500">Informe pedidos sintéticos, nunca IDs reais. Inclua o valor bruto no faturamento manual. A taxa retida entra nas despesas uma vez; somente o líquido entra no caixa ao receber. Não cadastre a mesma taxa ou repasse novamente.</p>
+      <form onSubmit={link} className="grid gap-2 sm:grid-cols-2"><label>ID fictício<AdminInput required maxLength={36} value={orderId} onChange={e=>setOrderId(e.target.value)}/></label><label>Venda bruta (R$)<AdminInput required inputMode="decimal" value={gross} onChange={e=>setGross(e.target.value)}/></label><label>Taxa retida (R$)<AdminInput required inputMode="decimal" value={fee} onChange={e=>setFee(e.target.value)}/></label><label>Dia previsto do repasse<AdminInput required type="number" min="1" max="31" value={payoutDay} onChange={e=>setPayoutDay(e.target.value)}/></label><AdminButton type="submit" disabled={!!closing}>Vincular pedido fictício</AdminButton></form>
+      {orders.filter(o=>o.month===month).map(o=><div key={o.id} className="rounded-xl border p-3 text-sm"><strong>{o.id}</strong> · Bruto {money(o.gross)} · Taxa {money(o.fees)} · Repasse {money(o.net)}</div>)}
+    </section>
+    <section className="surface-card space-y-3 rounded-2xl p-4">
       <h2 className="text-lg font-black">Contas a pagar e receber</h2>
       <label className="text-sm">Exibir <AdminSelect value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}><option value="all">Todas</option><option value="expense">A pagar</option><option value="income">A receber</option></AdminSelect></label>
-      <div className="grid gap-2 lg:grid-cols-2">{bills.filter(b=>filter==="all"||b.kind===filter).map(b=><BillRow key={b.id} bill={b} month={month} ledger={ledger} onConfirm={confirm} onSettle={settle}/>)}</div>
+      <div className="grid gap-2 lg:grid-cols-2">{bills.filter(b=>filter==="all"||b.kind===filter).map(b=><BillRow key={b.id} bill={b} month={month} ledger={ledger} onConfirm={confirm} onSettle={settle} onReverse={reverse} closed={!!closing}/>)}</div>
       {bills.filter(b=>filter==="all"||b.kind===filter).length===0&&<p className="text-sm text-gray-500">Nenhuma conta neste filtro.</p>}
     </section>
+    <section className="surface-card space-y-3 rounded-2xl p-4"><h2 className="text-lg font-black">Fechamento e resultado gerencial</h2>
+      <p className="text-xs text-gray-500">Resultado por competência: faturamento bruto informado menos despesas confirmadas, inclusive taxas retidas. Não é contabilidade fiscal nem saldo de caixa. Pagamentos posteriores não alteram o resultado fechado.</p>
+      {closing?<><div className="grid grid-cols-2 gap-2">{[{n:"Receita",v:closing.revenue},{n:"Despesas",v:closing.expenses},{n:"Taxas vinculadas (já nas despesas)",v:closing.fees},{n:"Resultado realizado",v:closing.result},{n:"Resultado orçado",v:closing.budgetResult},{n:"Diferença",v:closing.result-closing.budgetResult}].map(m=><div key={m.n} className="rounded-xl border p-3"><p className="text-xs">{m.n}</p><strong>{money(m.v)}</strong></div>)}</div><p>Margem: {closing.margin===null?"—":closing.margin.toFixed(1)+"%"}</p></>:<><label className="flex gap-2 text-sm"><input type="checkbox" checked={attest} onChange={e=>setAttest(e.target.checked)}/> Confirmei todas as vendas brutas e despesas da competência, sem duplicar taxas ou repasses.</label><AdminButton disabled={!attest} onClick={close}>Fechar competência simulada</AdminButton></>}
+    </section>
+    <LocalPersistence state={{version:1,ledger,plan,assumptions,orders,closings}} onLoad={s=>{onLedger(s.ledger);setPlan(s.plan);setAssumptions(s.assumptions);setOrders(s.orders);setClosings(s.closings);setAttest(false);setFeedback(null);}}/>
     {feedback&&<p role={feedback.error?"alert":"status"} className={"sticky bottom-2 rounded-xl border bg-white p-3 text-sm "+(feedback.error?"text-red-700":"text-emerald-700")}>{feedback.text}</p>}
   </div>;
 }

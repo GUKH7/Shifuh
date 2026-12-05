@@ -2,7 +2,7 @@ export type Kind = "income" | "expense";
 export type AccountKind = "cash" | "bank" | "platform";
 export type Account = { id: string; name: string; kind: AccountKind; openingCents: number };
 export type Category = { id: string; name: string; kind: Kind };
-export type Movement = { id: string; date: string; accountId: string; categoryId: string; kind: Kind; cents: number; description: string };
+export type Movement = { id: string; date: string; accountId: string; categoryId: string; kind: Kind; cents: number; description: string; billId?: string; reversalOf?: string };
 export type Ledger = { accounts: Account[]; categories: Category[]; movements: Movement[] };
 export const DEMO_START = "2026-12-01";
 export const DEMO_END = "2027-02-28";
@@ -51,6 +51,10 @@ export function addMovement(ledger: Ledger, input: Movement): Ledger {
   if (!validDate(input.date) || !validCents(input.cents)) throw new Error("Data ou valor inválido para o período demonstrativo.");
   if (!ledger.accounts.some(a => a.id === input.accountId)) throw new Error("Conta não encontrada.");
   if (!["income", "expense"].includes(input.kind) || !ledger.categories.some(c => c.id === input.categoryId && c.kind === input.kind)) throw new Error("Categoria incompatível com a movimentação.");
+  if (input.reversalOf) {
+    const original=ledger.movements.find(m=>m.id===input.reversalOf);
+    if (!original || original.reversalOf || ledger.movements.some(m=>m.reversalOf===original.id) || input.date<original.date || input.accountId!==original.accountId || input.categoryId!==original.categoryId || input.kind!==original.kind || input.cents!==original.cents || input.billId!==original.billId) throw new Error("Estorno inconsistente ou repetido.");
+  }
   return { ...ledger, movements: [...ledger.movements, { ...input, description: label(input.description, 120) }] };
 }
 export function cashReport(ledger: Ledger, start: string, end: string) {
@@ -63,16 +67,17 @@ export function cashReport(ledger: Ledger, start: string, end: string) {
   const categories = new Map<string, number>();
   for (const m of ledger.movements) {
     if (m.date > end) continue;
-    const signed = m.kind === "income" ? m.cents : -m.cents;
+    const netCents = m.reversalOf ? -m.cents : m.cents;
+    const signed = m.kind === "income" ? netCents : -netCents;
     const account = balances.get(m.accountId);
     if (!account) throw new Error("Movimentação sem conta.");
     account.balance += signed;
     if (m.date < start) { opening += signed; continue; }
-    if (m.kind === "income") income += m.cents; else expense += m.cents;
+    if (m.kind === "income") income += netCents; else expense += netCents;
     const day = dayMap.get(m.date) ?? { income: 0, expense: 0 };
-    day[m.kind] += m.cents;
+    day[m.kind] += netCents;
     dayMap.set(m.date, day);
-    categories.set(m.categoryId, (categories.get(m.categoryId) ?? 0) + m.cents);
+    categories.set(m.categoryId, (categories.get(m.categoryId) ?? 0) + netCents);
   }
   let balance = opening;
   const series = [];
@@ -83,7 +88,7 @@ export function cashReport(ledger: Ledger, start: string, end: string) {
     series.push({ date, ...day, balance });
   }
   const movements = ledger.movements.filter(m => m.date >= start && m.date <= end).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-  return { opening, income, expense, net: income - expense, balance, accounts: accountBalances, series, movements, categories: ledger.categories.map(c => ({ ...c, cents: categories.get(c.id) ?? 0 })).filter(c => c.cents > 0) };
+  return { opening, income, expense, net: income - expense, balance, accounts: accountBalances, series, movements, categories: ledger.categories.map(c => ({ ...c, cents: categories.get(c.id) ?? 0 })).filter(c => c.cents !== 0) };
 }
 export function demoLedger(): Ledger {
   return {

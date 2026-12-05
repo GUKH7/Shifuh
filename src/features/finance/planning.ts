@@ -1,7 +1,7 @@
 export type Nature = "fixed" | "variable" | "occasional";
 export type Direction = "income" | "expense";
 export type Rule = { id: string; description: string; kind: Direction; nature: Nature; categoryId: string; estimate: number; firstMonth: string; dueDay: number; recurring: boolean };
-export type Bill = { id: string; ruleId: string; month: string; due: string; description: string; kind: Direction; nature: Nature; categoryId: string; estimate: number; actual: number | null; settled: boolean };
+export type Bill = { id: string; ruleId: string; month: string; due: string; description: string; kind: Direction; nature: Nature; categoryId: string; estimate: number; actual: number | null; settled: boolean; paid?: number; locked?: boolean };
 export type Plan = { rules: Rule[]; bills: Bill[] };
 export type Assumptions = { budgetRevenue: number; salesToDate: number; elapsedDays: number; operatingDays: number; targetMargin: number; ticketCents: number };
 export const MONTHS = ["2026-12", "2027-01", "2027-02"] as const;
@@ -30,15 +30,15 @@ export function monthlyBills(plan: Plan, month: string): Bill[] {
     return saved.get(id) ?? { id, ruleId:r.id, month, due:dueDate(month,r.dueDay), description:r.description, kind:r.kind, nature:r.nature, categoryId:r.categoryId, estimate:r.estimate, actual:r.kind === "income" || r.nature !== "variable" ? r.estimate : null, settled:false };
   }).sort((a,b)=>a.due.localeCompare(b.due)||a.id.localeCompare(b.id));
 }
-function saveBill(plan: Plan, bill: Bill): Plan { return { ...plan, bills: [...plan.bills.filter(b => b.id !== bill.id), bill] }; }
+export function saveBill(plan: Plan, bill: Bill): Plan { return { ...plan, bills: [...plan.bills.filter(b => b.id !== bill.id), bill] }; }
 export function confirmBill(plan: Plan, month: string, id: string, actual: number): Plan {
   const bill = monthlyBills(plan,month).find(b => b.id === id);
-  if (!bill || bill.settled || !cents(actual)) throw new Error("Conta indisponível ou valor inválido.");
-  return saveBill(plan,{...bill,actual});
+  if (!bill || bill.settled || bill.locked || !cents(actual) || actual < (bill.paid??0)) throw new Error("Conta indisponível ou valor inválido.");
+  return saveBill(plan,{...bill,actual,settled:actual===0||actual===(bill.paid??0)});
 }
 export function settleBill(plan: Plan, month: string, id: string, accountId: string, date: string) {
   const bill = monthlyBills(plan,month).find(b=>b.id===id);
-  if (!bill || bill.settled || bill.actual===null || bill.actual<=0 || !accountId) throw new Error("Confirme o valor da conta antes de liquidar; conta já liquidada ou inválida.");
+  if (!bill || bill.settled || (bill.paid??0)>0 || bill.actual===null || bill.actual<=0 || !accountId) throw new Error("Confirme o valor da conta antes de liquidar; conta já liquidada ou inválida.");
   const dateMs = Date.parse(date+"T00:00:00Z");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(dateMs) || new Date(dateMs).toISOString().slice(0,10)!==date || date<"2026-12-01" || date>"2027-02-28") throw new Error("Data de liquidação fora da simulação.");
   return { plan:saveBill(plan,{...bill,settled:true}), movement:{id:"bill-"+id,date,accountId,categoryId:bill.categoryId,kind:bill.kind,cents:bill.actual,description:bill.description} };
@@ -49,7 +49,7 @@ export function projectMonth(bills: readonly Bill[], a: Assumptions) {
   const budgetExpense=expenses.reduce((s,b)=>s+b.estimate,0);
   const confirmedExpense=expenses.reduce((s,b)=>s+(b.actual??0),0);
   const forecastExpense=expenses.reduce((s,b)=>s+(b.actual??b.estimate),0);
-  const outstanding=(kind:Direction)=>bills.filter(b=>b.kind===kind&&!b.settled).reduce((s,b)=>s+(b.actual??b.estimate),0);
+  const outstanding=(kind:Direction)=>bills.filter(b=>b.kind===kind&&!b.settled).reduce((s,b)=>s+Math.max(0,(b.actual??b.estimate)-(b.paid??0)),0);
   const forecastRevenue=a.elapsedDays>0?Math.round(a.salesToDate*a.operatingDays/a.elapsedDays):null;
   const result=forecastRevenue===null?null:forecastRevenue-forecastExpense;
   const margin=forecastRevenue!==null&&forecastRevenue>0?100*(result??0)/forecastRevenue:null;
