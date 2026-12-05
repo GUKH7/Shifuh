@@ -7,6 +7,7 @@ import { addRule, confirmBill, demoPlan, dueDate, monthlyBills, MONTHS, projectM
 
 import { linkedOrder, monthlyClosing, outstanding, partialSettlement, reversal, type LinkedOrder, type Closing } from "./cycle2";
 import LocalPersistence from "./LocalPersistence";
+import FinancialIntelligencePanel from "./FinancialIntelligencePanel";
 
 const money = (cents:number|null) => cents===null?"—":(cents/100).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
 const amountText=(cents:number)=> (cents/100).toFixed(2).replace(".",",");
@@ -151,6 +152,7 @@ export default function PlanningWorkspace({ledger,onLedger}:{ledger:Ledger;onLed
       <p className="text-xs text-gray-500">Resultado por competência: faturamento bruto informado menos despesas confirmadas, inclusive taxas retidas. Não é contabilidade fiscal nem saldo de caixa. Pagamentos posteriores não alteram o resultado fechado.</p>
       {closing?<><div className="grid grid-cols-2 gap-2">{[{n:"Receita",v:closing.revenue},{n:"Despesas",v:closing.expenses},{n:"Taxas vinculadas (já nas despesas)",v:closing.fees},{n:"Resultado realizado",v:closing.result},{n:"Resultado orçado",v:closing.budgetResult},{n:"Diferença",v:closing.result-closing.budgetResult}].map(m=><div key={m.n} className="rounded-xl border p-3"><p className="text-xs">{m.n}</p><strong>{money(m.v)}</strong></div>)}</div><p>Margem: {closing.margin===null?"—":closing.margin.toFixed(1)+"%"}</p></>:<><label className="flex gap-2 text-sm"><input type="checkbox" checked={attest} onChange={e=>setAttest(e.target.checked)}/> Confirmei todas as vendas brutas e despesas da competência, sem duplicar taxas ou repasses.</label><AdminButton disabled={!attest} onClick={close}>Fechar competência simulada</AdminButton></>}
     </section>
+    <FinancialIntelligencePanel ledger={ledger} plan={plan} bills={bills} closings={closings} month={month} assumptions={a} report={report}/>
     <LocalPersistence state={{version:1,ledger,plan,assumptions,orders,closings}} onLoad={s=>{onLedger(s.ledger);setPlan(s.plan);setAssumptions(s.assumptions);setOrders(s.orders);setClosings(s.closings);setAttest(false);setFeedback(null);}}/>
     {feedback&&<p role={feedback.error?"alert":"status"} className={"sticky bottom-2 rounded-xl border bg-white p-3 text-sm "+(feedback.error?"text-red-700":"text-emerald-700")}>{feedback.text}</p>}
   </div>;
