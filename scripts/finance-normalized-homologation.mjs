@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { createClient } from "@supabase/supabase-js";
 const require=createRequire(import.meta.url);
 const {demoLedger,addMovement}=require("../src/features/finance/ledger.ts");
+const {normalizeBills}=require("../src/features/finance/normalized-payload.ts");
 const {demoPlan,monthlyBills,MONTHS,saveBill,confirmBill,addRule}=require("../src/features/finance/planning.ts");
 const {partialSettlement,reversal,linkedOrder,monthlyClosing}=require("../src/features/finance/cycle2.ts");
 const api=process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -15,7 +16,7 @@ const auth=await client.auth.signInWithPassword({email:process.env.E2E_ADMIN_EMA
 assert.equal(auth.error,null);
 const own="11111111-1111-4111-8111-111111111111",foreign="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 let ledger=demoLedger(),plan=demoPlan(),orders=[],closings=[],assumptions={};
-const payload=()=>({version:1,ledger,plan:{...plan,bills:MONTHS.flatMap(m=>monthlyBills(plan,m)).map(b=>({...b,paid:b.paid??0,locked:b.locked??false}))},orders,closings,assumptions});
+const payload=()=>({version:1,ledger,plan:{...plan,bills:normalizeBills(MONTHS.flatMap(m=>monthlyBills(plan,m)))},orders,closings,assumptions});
 const save=(expected,p=payload(),id=own)=>client.rpc("finance_local_save_normalized",{p_restaurant:id,p_expected:expected,p_payload:p});
 const load=(id=own)=>client.rpc("finance_local_load_normalized",{p_restaurant:id});
 async function ok(expected,p=payload()){const r=await save(expected,p);assert.equal(r.error,null,JSON.stringify(r.error));assert.equal(r.data,expected+1);}
@@ -24,6 +25,7 @@ await ok(0);
 await denied(0);
 await denied(0,payload(),foreign);
 assert.ok((await load(foreign)).error);
+assert.ok((await client.schema("finance_local_private").from("accounts").select("id")).error,"Private tables unexpectedly exposed");
 const b=monthlyBills(plan,"2026-12").find(x=>x.ruleId==="rent");
 const p=partialSettlement(b,100000,"local-partial","bank","2026-12-05");
 ledger=addMovement(ledger,p.movement);plan=saveBill(plan,p.bill);
@@ -44,6 +46,7 @@ for(const bill of monthlyBills(plan,o.month))if(bill.actual===null)plan=confirmB
 assumptions[o.month]={budgetRevenue:6000000,salesToDate:6000000,elapsedDays:26,operatingDays:26,targetMargin:20,ticketCents:3500};
 closings=[monthlyClosing(o.month,monthlyBills(plan,o.month),orders,assumptions[o.month],true)];
 await ok(3);
+const closedChange=structuredClone(payload());closedChange.plan.bills.find(x=>x.id===b.id).actual+=100;await denied(4,closedChange);
 const wrong=structuredClone(payload());wrong.closings[0].result+=100;await denied(4,wrong);
 const deleted=structuredClone(payload());deleted.ledger.movements=deleted.ledger.movements.filter(m=>!m.id.startsWith("local-"));await denied(4,deleted);
 const read=await load();assert.equal(read.error,null);assert.equal(read.data.revision,4);assert.equal(read.data.payload.closings[0].result,closings[0].result);

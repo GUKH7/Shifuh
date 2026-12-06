@@ -6,6 +6,7 @@ import { getCurrentRestaurant } from "@/lib/supabase/restaurant";
 import { isLocalFinance, type Closing, type LinkedOrder } from "./cycle2";
 import type { Ledger } from "./ledger";
 import { MONTHS, monthlyBills, type Plan, type Assumptions } from "./planning";
+import { normalizeBills } from "./normalized-payload";
 type Snapshot={version:1;ledger:Ledger;plan:Plan;assumptions:Record<string,Assumptions>;orders:LinkedOrder[];closings:Closing[]};
 function validSnapshot(x:unknown):x is Snapshot {
   if(!x||typeof x!=="object")return false;
@@ -38,7 +39,7 @@ export default function LocalPersistence({state,onLoad}:{state:Snapshot;onLoad:(
         onLoad(data.payload);setRevision(data.revision);setNotice("Revisão local carregada.");
       }else{
         const next=revision+1;
-        const payload={...state,plan:{...state.plan,bills:MONTHS.flatMap(month=>monthlyBills(state.plan,month)).map(b=>({...b,paid:b.paid??0,locked:b.locked??false}))}};
+        const payload={...state,plan:{...state.plan,bills:normalizeBills(MONTHS.flatMap(month=>monthlyBills(state.plan,month)))}};
         const {data,error}=await client.rpc("finance_local_save_normalized",{p_restaurant:restaurantId,p_expected:revision,p_payload:payload});
         if(error)throw new Error("Não foi possível gravar. Se houver conflito, carregue a revisão existente antes de tentar novamente.");
         if(data!==next)throw new Error("Resposta de revisão inválida; recarregue antes de continuar.");
