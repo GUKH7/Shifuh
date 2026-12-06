@@ -22,7 +22,7 @@ function BillRow({bill,month,ledger,onConfirm,onSettle,onReverse,closed}:{bill:B
   const [payment,setPayment]=useState("");
   const paymentValue=payment||amountText(outstanding(bill));
   const [reverseDate,setReverseDate]=useState(bill.due);
-  return <article className="min-w-0 rounded-xl border border-[var(--line)] p-3 space-y-2">
+  return <article data-finance-bill={bill.id} className="min-w-0 rounded-xl border border-[var(--line)] p-3 space-y-2">
     <div className="flex flex-wrap justify-between gap-2"><div className="min-w-0"><p className="break-words font-bold">{bill.description}</p><p className="text-xs text-gray-500">{natureLabel[bill.nature]} · Vence {bill.due.split("-").reverse().join("/")}</p></div><strong className="text-sm">{money(bill.actual??bill.estimate)}</strong></div>
     <p className="text-xs text-gray-600">{bill.settled?"Liquidada":bill.actual===null?"Valor estimado — confirmar":"Valor definido — não liquidada"} · Orçamento {money(bill.estimate)} · Pendente {money(outstanding(bill,bill.estimate))}</p>
     {!bill.settled&&<details className="text-sm">
@@ -52,6 +52,7 @@ export default function PlanningWorkspace({ledger,onLedger}:{ledger:Ledger;onLed
   const [payoutDay,setPayoutDay]=useState("15");
   const [attest,setAttest]=useState(false);
   const [month,setMonth]=useState<string>("2026-12");
+  const [area,setArea]=useState<"overview"|"bills"|"results">("overview");
   const [assumptions,setAssumptions]=useState<Record<string,Assumptions>>({});
   const [kind,setKind]=useState<Direction>("expense");
   const [nature,setNature]=useState<Nature>("fixed");
@@ -98,7 +99,7 @@ export default function PlanningWorkspace({ledger,onLedger}:{ledger:Ledger;onLed
     if(order.fees>0){next=addRule(next,{id:"fee-"+order.id,description:"Taxa retida fictícia "+order.id,kind:"expense",nature:"variable",categoryId:"fees",estimate:order.fees,firstMonth:month,dueDay:order.dueDay,recurring:false});const tax=monthlyBills(next,month).find(b=>b.ruleId==="fee-"+order.id)!;next=saveBill(next,{...tax,actual:order.fees,paid:order.fees,settled:true,locked:true});}
     setPlan(next);setOrders([...orders,order]);setOrderId("");setGross("");setFee("0");
   });};
-  const close=()=>execute(()=>{if(closing)throw new Error("Mês já fechado.");if(a.operatingDays>Number(dueDate(month,31).slice(-2)))throw new Error("Dias de funcionamento inválidos.");setClosings([...closings,monthlyClosing(month,bills,orders,a,attest)]);setAttest(false);});
+  const close=()=>execute(()=>{if(closing)throw new Error("Mês já fechado.");if(a.operatingDays>Number(dueDate(month,31).slice(-2)))throw new Error("Dias de funcionamento inválidos.");const result=monthlyClosing(month,bills,orders,a,attest);setAssumptions(prev=>({...prev,[month]:a}));setClosings([...closings,result]);setAttest(false);});
   return <div className="space-y-4">
     <section className="surface-card space-y-3 rounded-2xl p-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-black">Planejamento mensal</h2><label className="text-sm">Mês <AdminSelect value={month} onChange={e=>{setMonth(e.target.value);setFeedback(null);setAttest(false);}}>{MONTHS.map(m=><option key={m} value={m}>{monthLabel(m)}</option>)}</AdminSelect></label></div>
@@ -107,14 +108,16 @@ export default function PlanningWorkspace({ledger,onLedger}:{ledger:Ledger;onLed
       {!report&&<p role="alert" className="text-sm text-red-700">Revise os valores e dias informados. Dias transcorridos não podem exceder os dias de funcionamento.</p>}
       <p className="text-xs text-gray-500">Estimativa gerencial, não lucro contábil. Não inclui estoque, depreciação nem despesas omitidas. Recebíveis já incluídos nas vendas não são somados novamente.</p>
     </section>
+    <nav aria-label="Áreas do planejamento" className="grid grid-cols-3 gap-2">{([{id:"overview",name:"Visão geral"},{id:"bills",name:"Contas"},{id:"results",name:"Resultados"}] as const).map(x=><AdminButton key={x.id} className="min-w-0 px-1 text-xs sm:text-sm" variant={area===x.id?"primary":"secondary"} aria-pressed={area===x.id} onClick={()=>setArea(x.id)}>{x.name}</AdminButton>)}</nav>
+    <div className={area==="overview"?"space-y-4":"hidden"}>
     <section className="surface-card space-y-3 rounded-2xl p-4">
       <h2 className="text-lg font-black">Premissas e metas</h2>{closing&&<p role="status" className="text-sm font-bold">Competência fechada; valores de resultado congelados. Liquidações continuam permitidas.</p>}
       <p className="text-xs text-gray-500">Informe todas as vendas do mês até a data simulada, inclusive as ainda não recebidas. Vendas e despesas avulsas do caixa não alimentam o orçamento automaticamente.</p>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-        {([{field:"budgetRevenue",label:"Orçamento de vendas (R$)"},{field:"salesToDate",label:"Vendas realizadas (R$)"},{field:"ticketCents",label:"Ticket médio (R$)"}] as const).map(x=><label key={x.field} className="min-w-0 text-sm">{x.label}<AdminInput type="number" min="0" max="1000000" step="0.01" value={a[x.field]/100} onChange={e=>change(x.field,Math.round(Number(e.target.value)*100))}/></label>)}
-        <label className="text-sm">Dias de funcionamento<AdminInput type="number" min="1" max={Number(dueDate(month,31).slice(-2))} value={a.operatingDays} onChange={e=>change("operatingDays",Math.min(Number(e.target.value),Number(dueDate(month,31).slice(-2))))}/></label>
-        <label className="text-sm">Dias já trabalhados<AdminInput type="number" min="0" max={a.operatingDays} value={a.elapsedDays} onChange={e=>change("elapsedDays",Number(e.target.value))}/></label>
-        <label className="text-sm">Margem desejada (%)<AdminInput type="number" min="0" max="99" step="0.5" value={a.targetMargin} onChange={e=>change("targetMargin",Number(e.target.value))}/></label>
+        {([{field:"budgetRevenue",label:"Orçamento de vendas (R$)"},{field:"salesToDate",label:"Vendas realizadas (R$)"},{field:"ticketCents",label:"Ticket médio (R$)"}] as const).map(x=><label key={x.field} className="min-w-0 text-sm">{x.label}<AdminInput disabled={!!closing} type="number" min="0" max="1000000" step="0.01" value={a[x.field]/100} onChange={e=>change(x.field,Math.round(Number(e.target.value)*100))}/></label>)}
+        <label className="text-sm">Dias de funcionamento<AdminInput disabled={!!closing} type="number" min="1" max={Number(dueDate(month,31).slice(-2))} value={a.operatingDays} onChange={e=>change("operatingDays",Math.min(Number(e.target.value),Number(dueDate(month,31).slice(-2))))}/></label>
+        <label className="text-sm">Dias já trabalhados<AdminInput disabled={!!closing} type="number" min="0" max={a.operatingDays} value={a.elapsedDays} onChange={e=>change("elapsedDays",Number(e.target.value))}/></label>
+        <label className="text-sm">Margem desejada (%)<AdminInput disabled={!!closing} type="number" min="0" max="99" step="0.5" value={a.targetMargin} onChange={e=>change("targetMargin",Number(e.target.value))}/></label>
       </div>
       {report&&<><div className="grid grid-cols-2 gap-2 lg:grid-cols-4">{[{label:"Equilíbrio estimado",value:money(report.breakEven)},{label:"Meta mensal",value:money(report.target)},{label:"Falta vender",value:money(report.remaining)},{label:"Meta por dia restante",value:money(report.daily)}].map(m=><div key={m.label} className="rounded-xl bg-gray-50 p-3 min-w-0"><p className="text-xs text-gray-500">{m.label}</p><p className="break-words font-bold">{m.value}</p></div>)}</div><p className="text-sm">Pedidos por dia restante: {report.ordersPerDay??"—"}</p><p className="text-xs text-gray-500">Projeção linear pelo ritmo de vendas. Equilíbrio supõe despesas variáveis proporcionais às vendas ({report.variableRate===null?"sem base":(100*report.variableRate).toFixed(1)+"%"}). Despesas fixas e eventuais permanecem constantes. Meta sem contribuição suficiente fica indisponível.</p></>}
     </section>
@@ -123,6 +126,8 @@ export default function PlanningWorkspace({ledger,onLedger}:{ledger:Ledger;onLed
       {report&&<div className="grid grid-cols-2 gap-2">{[{label:"Despesas orçadas",value:report.budgetExpense},{label:"Despesas com valor definido",value:report.confirmedExpense},{label:"Resultado orçado",value:report.budgetResult},{label:"Despesas projetadas",value:report.forecastExpense}].map(m=><div key={m.label} className="rounded-xl border border-[var(--line)] p-3 min-w-0"><p className="text-xs text-gray-500">{m.label}</p><p className="break-words font-bold">{money(m.value)}</p></div>)}</div>}
       {report&&<p className="text-xs text-gray-500">{report.unconfirmed} despesas aguardam confirmação. O valor definido substitui a estimativa, mas não altera o orçamento original.</p>}
     </section>
+    </div>
+    <div className={area==="bills"?"space-y-4":"hidden"}>
     <section className="surface-card space-y-3 rounded-2xl p-4">
       <h2 className="text-lg font-black">Cadastrar conta</h2>
       <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
@@ -133,7 +138,7 @@ export default function PlanningWorkspace({ledger,onLedger}:{ledger:Ledger;onLed
         <label className="text-sm">Dia do vencimento<AdminInput required type="number" min="1" max="31" value={dueDay} onChange={e=>setDueDay(e.target.value)}/></label>
         <label className="text-sm">Categoria<AdminSelect value={category} onChange={e=>setCategoryId(e.target.value)}>{options.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</AdminSelect></label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={nature!=="occasional"&&recurring} disabled={nature==="occasional"} onChange={e=>setRecurring(e.target.checked)}/> Repetir nos próximos meses</label>
-        <AdminButton type="submit">Cadastrar na simulação</AdminButton>
+        <AdminButton type="submit" disabled={!!closing}>Cadastrar na simulação</AdminButton>
       </form>
     </section>
     <section className="surface-card space-y-3 rounded-2xl p-4">
@@ -148,11 +153,14 @@ export default function PlanningWorkspace({ledger,onLedger}:{ledger:Ledger;onLed
       <div className="grid gap-2 lg:grid-cols-2">{bills.filter(b=>filter==="all"||b.kind===filter).map(b=><BillRow key={b.id} bill={b} month={month} ledger={ledger} onConfirm={confirm} onSettle={settle} onReverse={reverse} closed={!!closing}/>)}</div>
       {bills.filter(b=>filter==="all"||b.kind===filter).length===0&&<p className="text-sm text-gray-500">Nenhuma conta neste filtro.</p>}
     </section>
+    </div>
+    <div className={area==="results"?"space-y-4":"hidden"}>
     <section className="surface-card space-y-3 rounded-2xl p-4"><h2 className="text-lg font-black">Fechamento e resultado gerencial</h2>
       <p className="text-xs text-gray-500">Resultado por competência: faturamento bruto informado menos despesas confirmadas, inclusive taxas retidas. Não é contabilidade fiscal nem saldo de caixa. Pagamentos posteriores não alteram o resultado fechado.</p>
       {closing?<><div className="grid grid-cols-2 gap-2">{[{n:"Receita",v:closing.revenue},{n:"Despesas",v:closing.expenses},{n:"Taxas vinculadas (já nas despesas)",v:closing.fees},{n:"Resultado realizado",v:closing.result},{n:"Resultado orçado",v:closing.budgetResult},{n:"Diferença",v:closing.result-closing.budgetResult}].map(m=><div key={m.n} className="rounded-xl border p-3"><p className="text-xs">{m.n}</p><strong>{money(m.v)}</strong></div>)}</div><p>Margem: {closing.margin===null?"—":closing.margin.toFixed(1)+"%"}</p></>:<><label className="flex gap-2 text-sm"><input type="checkbox" checked={attest} onChange={e=>setAttest(e.target.checked)}/> Confirmei todas as vendas brutas e despesas da competência, sem duplicar taxas ou repasses.</label><AdminButton disabled={!attest} onClick={close}>Fechar competência simulada</AdminButton></>}
     </section>
     <FinancialIntelligencePanel ledger={ledger} plan={plan} bills={bills} closings={closings} month={month} assumptions={a} report={report}/>
+    </div>
     <LocalPersistence state={{version:1,ledger,plan,assumptions,orders,closings}} onLoad={s=>{onLedger(s.ledger);setPlan(s.plan);setAssumptions(s.assumptions);setOrders(s.orders);setClosings(s.closings);setAttest(false);setFeedback(null);}}/>
     {feedback&&<p role={feedback.error?"alert":"status"} className={"sticky bottom-2 rounded-xl border bg-white p-3 text-sm "+(feedback.error?"text-red-700":"text-emerald-700")}>{feedback.text}</p>}
   </div>;

@@ -5,7 +5,7 @@ import { AdminButton } from "@/components/ui/admin-primitives";
 import { getCurrentRestaurant } from "@/lib/supabase/restaurant";
 import { isLocalFinance, type Closing, type LinkedOrder } from "./cycle2";
 import type { Ledger } from "./ledger";
-import type { Plan, Assumptions } from "./planning";
+import { MONTHS, monthlyBills, type Plan, type Assumptions } from "./planning";
 type Snapshot={version:1;ledger:Ledger;plan:Plan;assumptions:Record<string,Assumptions>;orders:LinkedOrder[];closings:Closing[]};
 function validSnapshot(x:unknown):x is Snapshot {
   if(!x||typeof x!=="object")return false;
@@ -31,18 +31,20 @@ export default function LocalPersistence({state,onLoad}:{state:Snapshot;onLoad:(
     try{
       const {client,restaurantId}=await context();
       if(mode==="load"){
-        const {data,error}=await client.from("finance_local_snapshots").select("revision,payload").eq("restaurant_id",restaurantId).order("revision",{ascending:false}).limit(1).maybeSingle();
+        const {data,error}=await client.rpc("finance_local_load_normalized",{p_restaurant:restaurantId});
         if(error)throw new Error("Não foi possível carregar a revisão local.");
         if(!data){setNotice("Nenhuma revisão local encontrada.");return;}
         if(!validSnapshot(data.payload)||!Number.isSafeInteger(data.revision)||data.revision<1)throw new Error("Revisão local inválida.");
         onLoad(data.payload);setRevision(data.revision);setNotice("Revisão local carregada.");
       }else{
         const next=revision+1;
-        const {error}=await client.from("finance_local_snapshots").insert({restaurant_id:restaurantId,revision:next,payload:state});
+        const payload={...state,plan:{...state.plan,bills:MONTHS.flatMap(month=>monthlyBills(state.plan,month)).map(b=>({...b,paid:b.paid??0,locked:b.locked??false}))}};
+        const {data,error}=await client.rpc("finance_local_save_normalized",{p_restaurant:restaurantId,p_expected:revision,p_payload:payload});
         if(error)throw new Error("Não foi possível gravar. Se houver conflito, carregue a revisão existente antes de tentar novamente.");
+        if(data!==next)throw new Error("Resposta de revisão inválida; recarregue antes de continuar.");
         setRevision(next);setNotice("Revisão local gravada.");
       }
     }catch(e){setNotice(e instanceof Error?e.message:"Falha local.");}finally{setBusy(false);}
   };
-  return <section className="surface-card space-y-3 rounded-2xl p-4"><h2 className="text-lg font-black">Persistência local de demonstração</h2><p className="text-xs text-gray-500">Gravação explícita de revisões imutáveis. Somente localhost, API local e flag NEXT_PUBLIC_FINANCE_LOCAL_DEMO=1. Carregar substitui a simulação em memória. Não use dados reais.</p><div className="flex flex-wrap gap-2"><AdminButton disabled={busy} onClick={()=>void run("save")}>Salvar revisão local</AdminButton><AdminButton disabled={busy} variant="secondary" onClick={()=>{if(window.confirm("Substituir simulação atual pela revisão local?"))void run("load");}}>Carregar revisão local</AdminButton></div><p role="status" className="text-sm">Revisão {revision} · {notice}</p></section>;
+  return <section className="surface-card space-y-3 rounded-2xl p-4"><h2 className="text-lg font-black">Persistência local de demonstração</h2><p className="text-xs text-gray-500">Gravação explícita em tabelas relacionais, com validação transacional e histórico imutável. Somente localhost, API local e flag NEXT_PUBLIC_FINANCE_LOCAL_DEMO=1. Carregar substitui a simulação em memória. Não use dados reais.</p><div className="flex flex-wrap gap-2"><AdminButton disabled={busy} onClick={()=>void run("save")}>Salvar revisão local</AdminButton><AdminButton disabled={busy} variant="secondary" onClick={()=>{if(window.confirm("Substituir simulação atual pela revisão local?"))void run("load");}}>Carregar revisão local</AdminButton></div><p role="status" className="text-sm">Revisão {revision} · {notice}</p></section>;
 }

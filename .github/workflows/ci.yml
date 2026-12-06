@@ -149,6 +149,7 @@ jobs:
             echo "RATE_LIMIT_HASH_SECRET=e2e-rate-limit-secret-shifuh-2026"
             echo "WHATSAPP_BOT_API_URL=http://127.0.0.1:3001"
             echo "WHATSAPP_BOT_API_TOKEN=e2e-whatsapp-placeholder-token"
+            echo "NEXT_PUBLIC_FINANCE_LOCAL_DEMO=1"
             echo "E2E_ADMIN_EMAIL=e2e-owner@shifuh.test"
             echo "E2E_ADMIN_PASSWORD=Shifuh-E2E-2026!"
           } >> "$GITHUB_ENV"
@@ -160,6 +161,11 @@ jobs:
         env:
           FINANCE_LOCAL_E2E: "1"
         run: node scripts/finance-local-homologation.mjs
+
+      - name: Validate normalized local financial transactions
+        env:
+          FINANCE_LOCAL_E2E: "1"
+        run: node scripts/finance-normalized-homologation.mjs
 
       - name: Verify concurrent iFood merchant claims against isolated Postgres
         run: IFOOD_MERCHANT_UNIQUENESS_E2E=1 node scripts/ifood-merchant-uniqueness-homologation.mjs
@@ -234,6 +240,9 @@ jobs:
 
       - name: Validate quick customer registration on mobile
         run: NEXT_DIST_DIR=.next-e2e npx playwright test tests/e2e/manual-customer-registration.spec.ts --project=mobile-chrome --workers=1
+
+      - name: Validate finance mobile journey on isolated local Supabase
+        run: NEXT_DIST_DIR=.next-e2e npx playwright test tests/e2e/finance-mobile.spec.ts --project=mobile-chrome --workers=1
 
       - name: Validate Central de Clientes mobile segments and loyalty
         run: NEXT_DIST_DIR=.next-e2e npx playwright test tests/e2e/customer-hub-mobile.spec.ts --project=mobile-chrome --workers=1
