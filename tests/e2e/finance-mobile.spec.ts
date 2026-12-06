@@ -2,6 +2,16 @@ import { expect, test } from "@playwright/test";
 
 test("Financeiro mobile: carregar, pagar, estornar e gravar revisão local", async ({ page }) => {
   test.setTimeout(120_000);
+  page.setDefaultTimeout(15_000);
+  const selectMonth = async (label: string) => {
+    const trigger=page.getByRole("button",{name:"Mês",exact:true});
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+    const options=page.getByRole("listbox",{name:"Mês",exact:true});
+    await expect(options).toBeVisible();
+    await options.getByRole("option",{name:label,exact:true}).click();
+    await expect(trigger).toHaveText(label);
+  };
   await page.goto("/admin/login");
   await page.getByPlaceholder("seu@email.com").fill(process.env.E2E_ADMIN_EMAIL!);
   await page.getByPlaceholder("••••••••").fill(process.env.E2E_ADMIN_PASSWORD!);
@@ -12,12 +22,13 @@ test("Financeiro mobile: carregar, pagar, estornar e gravar revisão local", asy
   page.once("dialog",d=>d.accept());
   await page.getByRole("button",{name:"Carregar revisão local"}).click();
   await expect(page.getByText(/Revisão local carregada/)).toBeVisible();
-  await page.getByLabel("Mês",{exact:true}).selectOption("2027-01");
+  await selectMonth("01/2027");
   await page.getByRole("button",{name:"Contas",exact:true}).click();
   const rent=page.locator('[data-finance-bill="rent-2027-01"]');
   await expect(rent).toBeVisible();
   await rent.getByText("Atualizar ou liquidar",{exact:true}).click();
   await rent.getByLabel("Valor a liquidar (R$)").fill("500");
+  await expect(rent.getByLabel("Valor a liquidar (R$)")).toHaveValue("500");
   await rent.getByRole("button",{name:"Registrar pagamento",exact:true}).click();
   await expect(rent).toContainText(/Pendente R\$\s*2\.500,00/);
   await rent.getByText("Liquidações e estornos",{exact:true}).click();
@@ -29,6 +40,11 @@ test("Financeiro mobile: carregar, pagar, estornar e gravar revisão local", asy
   page.once("dialog",d=>d.accept());
   await page.getByRole("button",{name:"Carregar revisão local"}).click();
   await expect(page.getByText(/Revisão local carregada/)).toBeVisible();
+  await selectMonth("01/2027");
+  await page.getByRole("button",{name:"Contas",exact:true}).click();
+  await expect(rent).toContainText(/Pendente R\$\s*3\.000,00/);
+  await expect(rent.getByText("Liquidações e estornos",{exact:true})).toHaveCount(0);
+  await selectMonth("12/2026");
   await page.getByRole("button",{name:"Resultados",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Fechamento e resultado gerencial"})).toBeVisible();
   await expect(page.getByText("Resultado realizado",{exact:true})).toBeVisible();

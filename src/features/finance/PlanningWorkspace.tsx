@@ -31,7 +31,7 @@ function BillRow({bill,month,ledger,onConfirm,onSettle,onReverse,closed}:{bill:B
         <label className="min-w-0 flex-1">Valor real (R$)<AdminInput required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/></label><AdminButton type="submit" variant="secondary">Confirmar</AdminButton>
       </form>}
       <form className="mt-2 grid gap-2 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();onSettle(bill.id,account,date,paymentValue);setPayment("");}}>
-        <label>Conta financeira<AdminSelect value={account} onChange={e=>setAccount(e.target.value)}>{ledger.accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</AdminSelect></label>
+        <label htmlFor={"finance-account-"+bill.id}>Conta financeira<AdminSelect id={"finance-account-"+bill.id} aria-label="Conta financeira" value={account} onChange={e=>setAccount(e.target.value)}>{ledger.accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</AdminSelect></label>
         <label>Data da liquidação<AdminInput type="date" required min="2026-12-01" max="2027-02-28" value={date} onChange={e=>setDate(e.target.value)}/></label>
         <label>Valor a liquidar (R$)<AdminInput required inputMode="decimal" value={paymentValue} onChange={e=>setPayment(e.target.value)}/></label>
         <AdminButton type="submit" disabled={bill.actual===null||outstanding(bill)<=0||!account}>{bill.kind==="expense"?"Registrar pagamento":"Registrar recebimento"}</AdminButton>
@@ -102,7 +102,7 @@ export default function PlanningWorkspace({ledger,onLedger}:{ledger:Ledger;onLed
   const close=()=>execute(()=>{if(closing)throw new Error("Mês já fechado.");if(a.operatingDays>Number(dueDate(month,31).slice(-2)))throw new Error("Dias de funcionamento inválidos.");const result=monthlyClosing(month,bills,orders,a,attest);setAssumptions(prev=>({...prev,[month]:a}));setClosings([...closings,result]);setAttest(false);});
   return <div className="space-y-4">
     <section className="surface-card space-y-3 rounded-2xl p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-black">Planejamento mensal</h2><label className="text-sm">Mês <AdminSelect value={month} onChange={e=>{setMonth(e.target.value);setFeedback(null);setAttest(false);}}>{MONTHS.map(m=><option key={m} value={m}>{monthLabel(m)}</option>)}</AdminSelect></label></div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-black">Planejamento mensal</h2><label className="text-sm" htmlFor="finance-planning-month">Mês <AdminSelect id="finance-planning-month" aria-label="Mês" value={month} onChange={e=>{setMonth(e.target.value);setFeedback(null);setAttest(false);}}>{MONTHS.map(m=><option key={m} value={m}>{monthLabel(m)}</option>)}</AdminSelect></label></div>
       <p className="text-xs text-gray-500">Valores fictícios por competência. Contas recorrentes aparecem automaticamente em cada mês. Orçamento não é pagamento.</p>
       {report&&<><p className="text-xs text-gray-500">Resultado gerencial projetado</p><p className={"break-words text-3xl font-black "+((report.result??0)<0?"text-red-700":"text-gray-950")}>{money(report.result)}</p><p className="text-sm">Margem projetada: {report.margin===null?"—":report.margin.toFixed(1).replace(".",",")+"%"}</p><div className="grid grid-cols-2 gap-2 lg:grid-cols-4">{[{label:"Vendas projetadas",value:report.forecastRevenue},{label:"Despesas projetadas",value:report.forecastExpense},{label:"A pagar (inclui estimativas)",value:report.payable},{label:"A receber",value:report.receivable}].map(m=><div key={m.label} className="rounded-xl border border-[var(--line)] p-3 min-w-0"><p className="text-xs text-gray-500">{m.label}</p><p className="break-words font-bold">{money(m.value)}</p></div>)}</div></>}
       {!report&&<p role="alert" className="text-sm text-red-700">Revise os valores e dias informados. Dias transcorridos não podem exceder os dias de funcionamento.</p>}
@@ -131,12 +131,12 @@ export default function PlanningWorkspace({ledger,onLedger}:{ledger:Ledger;onLed
     <section className="surface-card space-y-3 rounded-2xl p-4">
       <h2 className="text-lg font-black">Cadastrar conta</h2>
       <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm">Tipo<AdminSelect value={kind} onChange={e=>setKind(e.target.value as Direction)}><option value="expense">A pagar</option><option value="income">A receber</option></AdminSelect></label>
-        <label className="text-sm">Natureza<AdminSelect value={nature} onChange={e=>setNature(e.target.value as Nature)}>{Object.entries(natureLabel).map(([id,name])=><option key={id} value={id}>{name}</option>)}</AdminSelect></label>
+        <label className="text-sm" htmlFor="finance-bill-kind">Tipo<AdminSelect id="finance-bill-kind" aria-label="Tipo" value={kind} onChange={e=>setKind(e.target.value as Direction)}><option value="expense">A pagar</option><option value="income">A receber</option></AdminSelect></label>
+        <label className="text-sm" htmlFor="finance-bill-nature">Natureza<AdminSelect id="finance-bill-nature" aria-label="Natureza" value={nature} onChange={e=>setNature(e.target.value as Nature)}>{Object.entries(natureLabel).map(([id,name])=><option key={id} value={id}>{name}</option>)}</AdminSelect></label>
         <label className="text-sm sm:col-span-2">Descrição fictícia<AdminInput required maxLength={120} value={description} onChange={e=>setDescription(e.target.value)}/></label>
         <label className="text-sm">Valor previsto (R$)<AdminInput required inputMode="decimal" value={estimate} onChange={e=>setEstimate(e.target.value)}/></label>
         <label className="text-sm">Dia do vencimento<AdminInput required type="number" min="1" max="31" value={dueDay} onChange={e=>setDueDay(e.target.value)}/></label>
-        <label className="text-sm">Categoria<AdminSelect value={category} onChange={e=>setCategoryId(e.target.value)}>{options.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</AdminSelect></label>
+        <label className="text-sm" htmlFor="finance-bill-category">Categoria<AdminSelect id="finance-bill-category" aria-label="Categoria" value={category} onChange={e=>setCategoryId(e.target.value)}>{options.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</AdminSelect></label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={nature!=="occasional"&&recurring} disabled={nature==="occasional"} onChange={e=>setRecurring(e.target.checked)}/> Repetir nos próximos meses</label>
         <AdminButton type="submit" disabled={!!closing}>Cadastrar na simulação</AdminButton>
       </form>
@@ -149,7 +149,7 @@ export default function PlanningWorkspace({ledger,onLedger}:{ledger:Ledger;onLed
     </section>
     <section className="surface-card space-y-3 rounded-2xl p-4">
       <h2 className="text-lg font-black">Contas a pagar e receber</h2>
-      <label className="text-sm">Exibir <AdminSelect value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}><option value="all">Todas</option><option value="expense">A pagar</option><option value="income">A receber</option></AdminSelect></label>
+      <label className="text-sm" htmlFor="finance-bill-filter">Exibir <AdminSelect id="finance-bill-filter" aria-label="Exibir" value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}><option value="all">Todas</option><option value="expense">A pagar</option><option value="income">A receber</option></AdminSelect></label>
       <div className="grid gap-2 lg:grid-cols-2">{bills.filter(b=>filter==="all"||b.kind===filter).map(b=><BillRow key={b.id} bill={b} month={month} ledger={ledger} onConfirm={confirm} onSettle={settle} onReverse={reverse} closed={!!closing}/>)}</div>
       {bills.filter(b=>filter==="all"||b.kind===filter).length===0&&<p className="text-sm text-gray-500">Nenhuma conta neste filtro.</p>}
     </section>
