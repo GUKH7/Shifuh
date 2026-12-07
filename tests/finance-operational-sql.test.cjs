@@ -55,3 +55,11 @@ test("candidate sales function retains source, timezone and authorization",()=>{
   assert.ok(sales.includes("'day',q.order_day"));
   assert.ok(!sales.includes("::date day,"));
 });
+
+test("recurrence query uses explicit non-keyword aliases for generated competencies",()=>{
+  assert.ok(sql.includes("to_char(g.month_start,'YYYY-MM') as period_month from generate_series("));
+  assert.ok(sql.includes("as g(month_start)) as mm"));
+  assert.equal((sql.match(/\bmm\.period_month\b/g)||[]).length,3);
+  assert.ok(!/\bmm\.month\b/.test(sql));
+  assert.ok(!sql.includes("to_char(g,'YYYY-MM') month from"));
+});
