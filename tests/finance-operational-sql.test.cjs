@@ -51,4 +51,7 @@ test("candidate sales function retains source, timezone and authorization",()=>{
   assert.ok(sales.includes("America/Sao_Paulo"));
   assert.ok(sales.includes("o.is_test is distinct from true"));
   assert.ok(sales.includes("revoke all on function finance_operational_private.sales(uuid,text)"));
+  assert.ok(sales.includes("::date as order_day,o.created_at"));
+  assert.ok(sales.includes("'day',q.order_day"));
+  assert.ok(!sales.includes("::date day,"));
 });
