@@ -15,8 +15,8 @@ export function reversal<T extends SettlementBill>(bill:T, original:SettlementMo
   const paid=(bill.paid??0)-original.cents;
   return {bill:{...bill,paid,settled:paid===bill.actual},movement:{...original,id,date,reversalOf:original.id,description:"Estorno: "+original.description.slice(0,110)}};
 }
-export function linkedOrder(orders:readonly LinkedOrder[],input:Omit<LinkedOrder,"net">):LinkedOrder {
-  if(!/^[a-zA-Z0-9_-]{1,36}$/.test(input.id)||orders.some(o=>o.id===input.id)||!/^2026-12$|^2027-0[12]$/.test(input.month)||!validMoney(input.gross)||input.gross===0||!validMoney(input.fees)||input.fees>=input.gross||!Number.isInteger(input.dueDay)||input.dueDay<1||input.dueDay>31) throw new Error("Pedido fictício inválido ou já vinculado.");
+export function linkedOrder(orders:readonly LinkedOrder[],input:Omit<LinkedOrder,"net">,months:readonly string[]=["2026-12","2027-01","2027-02"]):LinkedOrder {
+  if(!/^[a-zA-Z0-9_-]{1,36}$/.test(input.id)||orders.some(o=>o.id===input.id)||!months.includes(input.month)||!validMoney(input.gross)||input.gross===0||!validMoney(input.fees)||input.fees>=input.gross||!Number.isInteger(input.dueDay)||input.dueDay<1||input.dueDay>31) throw new Error("Pedido fictício inválido ou já vinculado.");
   return {...input,net:input.gross-input.fees};
 }
 export function monthlyClosing(month:string,bills:readonly (SettlementBill&{estimate:number})[],orders:readonly LinkedOrder[],a:{salesToDate:number;budgetRevenue:number;elapsedDays:number;operatingDays:number},complete:boolean):Closing {

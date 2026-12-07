@@ -7,32 +7,31 @@ export type Assumptions = { budgetRevenue: number; salesToDate: number; elapsedD
 export const MONTHS = ["2026-12", "2027-01", "2027-02"] as const;
 const MAX = 100_000_000;
 const cents = (n: number) => Number.isSafeInteger(n) && n >= 0 && n <= MAX;
-function monthValid(month: string) { return MONTHS.some(m => m === month); }
-function checkMonth(month: string) { if (!monthValid(month)) throw new Error("Mês fora do período demonstrativo."); }
-export function dueDate(month: string, day: number) {
-  checkMonth(month);
+function checkMonth(month: string,months:readonly string[]=MONTHS) { if (!months.includes(month)||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Mês fora do período financeiro."); }
+export function dueDate(month: string, day: number,months:readonly string[]=MONTHS) {
+  checkMonth(month,months);
   if (!Number.isInteger(day) || day < 1 || day > 31) throw new Error("Vencimento inválido.");
   const [year, m] = month.split("-").map(Number);
   return month + "-" + String(Math.min(day, new Date(Date.UTC(year, m, 0)).getUTCDate())).padStart(2, "0");
 }
-export function addRule(plan: Plan, rule: Rule): Plan {
-  checkMonth(rule.firstMonth);
-  dueDate(rule.firstMonth, rule.dueDay);
+export function addRule(plan: Plan, rule: Rule,months:readonly string[]=MONTHS): Plan {
+  checkMonth(rule.firstMonth,months);
+  dueDate(rule.firstMonth, rule.dueDay,months);
   const description = rule.description.trim();
   if (!/^[a-zA-Z0-9_-]{1,60}$/.test(rule.id) || plan.rules.some(r => r.id === rule.id) || plan.rules.length >= 300 || !description || description.length > 120 || !rule.categoryId || !cents(rule.estimate) || !["income", "expense"].includes(rule.kind) || !["fixed", "variable", "occasional"].includes(rule.nature) || (rule.nature === "occasional" && rule.recurring)) throw new Error("Conta inválida ou duplicada.");
   return { ...plan, rules: [...plan.rules, { ...rule, description }] };
 }
-export function monthlyBills(plan: Plan, month: string): Bill[] {
-  checkMonth(month);
+export function monthlyBills(plan: Plan, month: string,months:readonly string[]=MONTHS): Bill[] {
+  checkMonth(month,months);
   const saved = new Map(plan.bills.map(b => [b.id, b]));
   return plan.rules.filter(r => r.firstMonth === month || (r.recurring && r.firstMonth < month)).map(r => {
     const id = r.id + "-" + month;
-    return saved.get(id) ?? { id, ruleId:r.id, month, due:dueDate(month,r.dueDay), description:r.description, kind:r.kind, nature:r.nature, categoryId:r.categoryId, estimate:r.estimate, actual:r.kind === "income" || r.nature !== "variable" ? r.estimate : null, settled:false };
+    return saved.get(id) ?? { id, ruleId:r.id, month, due:dueDate(month,r.dueDay,months), description:r.description, kind:r.kind, nature:r.nature, categoryId:r.categoryId, estimate:r.estimate, actual:r.kind === "income" || r.nature !== "variable" ? r.estimate : null, settled:false };
   }).sort((a,b)=>a.due.localeCompare(b.due)||a.id.localeCompare(b.id));
 }
 export function saveBill(plan: Plan, bill: Bill): Plan { return { ...plan, bills: [...plan.bills.filter(b => b.id !== bill.id), bill] }; }
-export function confirmBill(plan: Plan, month: string, id: string, actual: number): Plan {
-  const bill = monthlyBills(plan,month).find(b => b.id === id);
+export function confirmBill(plan: Plan, month: string, id: string, actual: number,months:readonly string[]=MONTHS): Plan {
+  const bill = monthlyBills(plan,month,months).find(b => b.id === id);
   if (!bill || bill.settled || bill.locked || !cents(actual) || actual < (bill.paid??0)) throw new Error("Conta indisponível ou valor inválido.");
   return saveBill(plan,{...bill,actual,settled:actual===0||actual===(bill.paid??0)});
 }

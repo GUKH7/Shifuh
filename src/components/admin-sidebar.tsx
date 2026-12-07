@@ -30,7 +30,7 @@ const MENU_ITEMS = [
   { name: "Ações comerciais", href: "/admin/commercial-actions", icon: Lightbulb },
   { name: "Pedidos", href: "/admin/orders", icon: ShoppingBag },
   { name: "Histórico", href: "/admin/history", icon: History },
-  { name: "Financeiro (demo)", href: "/admin/finance", icon: Wallet },
+  { name: "Financeiro", href: "/admin/finance", icon: Wallet },
   { name: "Cardápios", href: "/admin/menu", icon: UtensilsCrossed },
   { name: "Clientes", href: "/admin/clients", icon: Users },
   { name: "Adicionar pontos", href: "/admin/pontos", icon: Coins },

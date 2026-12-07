@@ -1,0 +1,24 @@
+import { expect, test } from "@playwright/test";
+test("Financeiro operacional local: vendas da loja e competência real",async({page})=>{
+  test.setTimeout(90000);
+  await page.goto("/admin/login");
+  await page.getByPlaceholder("seu@email.com").fill(process.env.E2E_ADMIN_EMAIL!);
+  await page.getByPlaceholder("••••••••").fill(process.env.E2E_ADMIN_PASSWORD!);
+  await page.getByRole("button",{name:"Entrar agora"}).click();
+  await page.waitForURL(url=>url.pathname==="/admin",{timeout:20000});
+  await page.goto("/admin/finance?mode=operational");
+  await expect(page.getByText("Financeiro ativado nesta loja.",{exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Planejamento mensal"})).toBeVisible();
+  const sales=page.getByLabel("Vendas realizadas (R$)");
+  await expect(sales).toBeDisabled();
+  expect(Number(await sales.inputValue())).toBeGreaterThan(0);
+  await expect(page.getByRole("button",{name:"Restaurar exemplo"})).toHaveCount(0);
+  await page.getByRole("button",{name:"Contas",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Pedidos e repasses",exact:true})).toBeVisible();
+  await expect(page.getByText(/Repasse teste local/)).toBeVisible();
+  await page.getByRole("button",{name:"Resultados",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Fechar competência",exact:true})).toBeDisabled();
+  await page.getByRole("button",{name:"Salvar alterações",exact:true}).click();
+  await expect(page.getByText(/Alterações gravadas/)).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width+2);
+});

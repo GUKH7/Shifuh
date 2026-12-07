@@ -22,10 +22,10 @@ export function parseCents(raw: string, allowZero = false): number {
 function validCents(cents: number, allowZero = false) {
   return Number.isSafeInteger(cents) && cents >= (allowZero ? 0 : 1) && cents <= MAX_CENTS;
 }
-function validDate(date: string) {
+function validDate(date: string, min=DEMO_START, max=DEMO_END) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
   const value = Date.parse(date + "T00:00:00Z");
-  return Number.isFinite(value) && new Date(value).toISOString().slice(0, 10) === date && date >= DEMO_START && date <= DEMO_END;
+  return Number.isFinite(value) && new Date(value).toISOString().slice(0, 10) === date && date >= min && date <= max;
 }
 function validId(id: string) { return /^[a-zA-Z0-9_-]{1,80}$/.test(id); }
 function label(value: string, max: number) {
@@ -46,9 +46,9 @@ export function addCategory(ledger: Ledger, input: Category): Ledger {
   if (!["income", "expense"].includes(input.kind) || ledger.categories.some(c => c.kind === input.kind && key(c.name) === key(name))) throw new Error("Categoria inválida ou já existente.");
   return { ...ledger, categories: [...ledger.categories, { ...input, name }] };
 }
-export function addMovement(ledger: Ledger, input: Movement): Ledger {
+export function addMovement(ledger: Ledger, input: Movement, min=DEMO_START, max=DEMO_END): Ledger {
   if (ledger.movements.length >= MAX_MOVEMENTS || !validId(input.id) || ledger.movements.some(m => m.id === input.id)) throw new Error("Movimentação duplicada ou limite atingido.");
-  if (!validDate(input.date) || !validCents(input.cents)) throw new Error("Data ou valor inválido para o período demonstrativo.");
+  if (!validDate(input.date,min,max) || !validCents(input.cents)) throw new Error("Data ou valor inválido para o período demonstrativo.");
   if (!ledger.accounts.some(a => a.id === input.accountId)) throw new Error("Conta não encontrada.");
   if (!["income", "expense"].includes(input.kind) || !ledger.categories.some(c => c.id === input.categoryId && c.kind === input.kind)) throw new Error("Categoria incompatível com a movimentação.");
   if (input.reversalOf) {
@@ -57,8 +57,8 @@ export function addMovement(ledger: Ledger, input: Movement): Ledger {
   }
   return { ...ledger, movements: [...ledger.movements, { ...input, description: label(input.description, 120) }] };
 }
-export function cashReport(ledger: Ledger, start: string, end: string) {
-  if (!validDate(start) || !validDate(end) || start > end) throw new Error("Selecione um período válido entre dezembro de 2026 e fevereiro de 2027.");
+export function cashReport(ledger: Ledger, start: string, end: string, min=DEMO_START, max=DEMO_END) {
+  if (!validDate(start,min,max) || !validDate(end,min,max) || start > end || Date.parse(end)-Date.parse(start)>750*86400000) throw new Error("Selecione um período financeiro válido.");
   const accountBalances = ledger.accounts.map(a => ({ ...a, balance: a.openingCents }));
   const balances = new Map(accountBalances.map(a => [a.id, a]));
   let opening = accountBalances.reduce((sum, a) => sum + a.openingCents, 0);

@@ -1,5 +1,5 @@
-import FinanceWorkspace from "@/features/finance/FinanceWorkspace";
+import FinanceEntry from "@/features/finance/FinanceEntry";
 
 export default function FinancePage() {
-  return <FinanceWorkspace />;
+  return <FinanceEntry />;
 }
