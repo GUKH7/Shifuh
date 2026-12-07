@@ -1,0 +1,30 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const path=require("node:path");
+const sql=fs.readFileSync(path.join(__dirname,"../docs/architecture/finance-operational-candidate.sql"),"utf8");
+test("operational candidate has five complete dynamic month constraints",()=>{
+  const d=String.fromCharCode(36);
+  const pattern="^[0-9]{4}-(0[1-9]|1[0-2])"+d;
+  const fields=sql.split("\n").filter(l=>/^ "(firstMonth|month)" text not null check/.test(l));
+  assert.equal(fields.length,5);
+  for(const line of fields)assert.ok(line.includes("~ '"+pattern+"'"),line);
+  assert.ok(!/2026-12|2027-01|2027-02/.test(sql));
+});
+test("candidate function boundaries and complete sales body survive source generation",()=>{
+  const d=String.fromCharCode(36);
+  const defs=sql.split("\n").filter(l=>l.startsWith("create function "));
+  assert.equal(defs.length,8);
+  const pl=defs.filter(l=>l.includes("language plpgsql"));
+  assert.equal(pl.length,6);
+  const tags=pl.map(l=>l.slice(l.lastIndexOf(" as ")+4));
+  assert.ok(tags.every(t=>t===d+d||t===d+"finance"+d));
+  const ends=sql.split("\n").filter(l=>l==="end "+d+d+";"||l==="end "+d+"finance"+d+";");
+  assert.equal(ends.length,6);
+  const sales=sql.slice(sql.indexOf("create function finance_operational_private.sales("),sql.indexOf("create function finance_operational_private.save_revision("));
+  assert.ok(sales.includes("return jsonb_build_object('cents',cents,'count',n,'orders',refs);"));
+  assert.ok(sales.includes("from public.orders"));
+  assert.ok(sales.includes("America/Sao_Paulo"));
+  assert.ok(sales.includes("o.is_test is distinct from true"));
+  assert.ok(sales.includes("revoke all on function finance_operational_private.sales(uuid,text)"));
+});

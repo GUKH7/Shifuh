@@ -43,7 +43,7 @@ create table finance_operational_private.rules (
  "nature" text not null check ("nature" in ('fixed','variable','occasional')),
  "categoryId" text not null check ("categoryId" ~ '^[a-zA-Z0-9_-]{1,80}$'),
  "estimate" bigint not null check ("estimate" between 0 and 100000000),
- "firstMonth" text not null check ("firstMonth" ~ '^[0-9]{4}-(0[1-9]|1[0-2])),
+ "firstMonth" text not null check ("firstMonth" ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
  "dueDay" integer not null check ("dueDay" between 1 and 31),
  "recurring" boolean not null,
  primary key(restaurant_id,revision,"id"),
@@ -55,7 +55,7 @@ create table finance_operational_private.bills (
  restaurant_id uuid not null, revision integer not null,
  "id" text not null check ("id" ~ '^[a-zA-Z0-9_-]{1,80}$'),
  "ruleId" text not null check ("ruleId" ~ '^[a-zA-Z0-9_-]{1,80}$'),
- "month" text not null check ("month" in ('2026-12','2027-01','2027-02')),
+ "month" text not null check ("month" ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
  "due" date not null check ("due" between date '2000-01-01' and date '2099-12-31'),
  "description" text not null check (length(btrim("description")) between 1 and 120),
  "kind" text not null check ("kind" in ('income','expense')),
@@ -95,7 +95,7 @@ create table finance_operational_private.movements (
 create table finance_operational_private.orders (
  restaurant_id uuid not null, revision integer not null,
  "id" text not null check ("id" ~ '^[a-zA-Z0-9_-]{1,80}$'),
- "month" text not null check ("month" in ('2026-12','2027-01','2027-02')),
+ "month" text not null check ("month" ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
  "gross" bigint not null check ("gross" between 1 and 100000000),
  "fees" bigint not null check ("fees" between 0 and 100000000),
  "net" bigint not null check ("net" between 0 and 100000000),
@@ -106,7 +106,7 @@ create table finance_operational_private.orders (
 );
 create table finance_operational_private.assumptions (
  restaurant_id uuid not null, revision integer not null,
- "month" text not null check ("month" in ('2026-12','2027-01','2027-02')),
+ "month" text not null check ("month" ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
  "budgetRevenue" bigint not null check ("budgetRevenue" between 0 and 100000000),
  "salesToDate" bigint not null check ("salesToDate" between 0 and 100000000),
  "elapsedDays" integer not null check ("elapsedDays" between 0 and 31),
@@ -119,7 +119,7 @@ create table finance_operational_private.assumptions (
 );
 create table finance_operational_private.closings (
  restaurant_id uuid not null, revision integer not null,
- "month" text not null check ("month" in ('2026-12','2027-01','2027-02')),
+ "month" text not null check ("month" ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
  "revenue" bigint not null check ("revenue" between 0 and 100000000),
  "expenses" bigint not null check ("expenses">=0),
  "fees" bigint not null check ("fees">=0),
@@ -158,25 +158,34 @@ create policy owner_read on finance_operational_private.assumptions for select t
 alter table finance_operational_private.closings enable row level security;
 revoke all on finance_operational_private.closings from public,anon,authenticated;
 create policy owner_read on finance_operational_private.closings for select to authenticated using (exists (select 1 from public.restaurant_members m where m.restaurant_id=closings.restaurant_id and m.user_id=(select auth.uid()) and m.role='owner'));
-create function finance_operational_private.prevent_start_change() returns trigger language plpgsql security invoker set search_path='' as $
+create function finance_operational_private.prevent_start_change() returns trigger language plpgsql security invoker set search_path='' as $finance$
 begin
  if new.start_month is distinct from old.start_month and exists(select 1 from finance_operational_private.revisions r where r.restaurant_id=old.restaurant_id) then raise exception 'finance start month immutable'; end if;
  return new;
-end $;
+end $finance$;
 revoke all on function finance_operational_private.prevent_start_change() from public,anon,authenticated;
 create trigger finance_start_immutable before update on finance_operational_private.activation for each row execute function finance_operational_private.prevent_start_change();
 create function finance_operational_private.require_owner(p_restaurant uuid) returns void language plpgsql security definer set search_path='' as $$
 begin
  if auth.uid() is null or not exists(select 1 from public.restaurant_members m where m.restaurant_id=p_restaurant and m.user_id=auth.uid() and m.role='owner') then raise exception 'finance owner required' using errcode='42501'; end if;
  if not exists(select 1 from finance_operational_private.activation a where a.restaurant_id=p_restaurant and a.enabled) then raise exception 'finance disabled' using errcode='42501'; end if;
-end $;
+end $finance$;
 revoke all on function finance_operational_private.require_owner(uuid) from public,anon,authenticated;
 -- Read-only aggregate of existing orders. No trigger, update or payment inference.
-create function finance_operational_private.sales(p_restaurant uuid,p_month text) returns jsonb language plpgsql stable security definer set search_path='' as $
+create function finance_operational_private.sales(p_restaurant uuid,p_month text) returns jsonb language plpgsql stable security definer set search_path='' as $finance$
 declare first_day date; next_day date; cents bigint; n bigint; refs jsonb;
 begin
  perform finance_operational_private.require_owner(p_restaurant);
- if p_month !~ '^[0-9]{4}-(0[1-9]|1[0-2])p_restaurant uuid,p_expected integer,p_payload jsonb) returns integer language plpgsql security definer set search_path='' as $$
+ if p_month is null or p_month !~ '^[0-9]{4}-(0[1-9]|1[0-2])$' then raise exception 'invalid month' using errcode='22023'; end if;
+ first_day:=(p_month||'-01')::date; next_day:=(first_day+interval '1 month')::date;
+ if exists(select 1 from public.orders o where o.restaurant_id=p_restaurant and o.status='done' and o.is_test is distinct from true and o.created_at>=(first_day::timestamp at time zone 'America/Sao_Paulo') and o.created_at<(next_day::timestamp at time zone 'America/Sao_Paulo') and o.created_at<=statement_timestamp() and (o.total is null or o.total<0 or o.total::text in ('NaN','Infinity','-Infinity'))) then raise exception 'invalid source total' using errcode='23514'; end if;
+ select coalesce(sum(round(o.total::numeric*100)),0)::bigint,count(*) into cents,n from public.orders o where o.restaurant_id=p_restaurant and o.status='done' and o.is_test is distinct from true and o.created_at>=(first_day::timestamp at time zone 'America/Sao_Paulo') and o.created_at<(next_day::timestamp at time zone 'America/Sao_Paulo') and o.created_at<=statement_timestamp();
+ if cents>100000000 then raise exception 'source total outside pilot limit'; end if;
+ select coalesce(jsonb_agg(jsonb_build_object('id',q.id,'gross',q.gross,'day',q.day) order by q.created_at desc,q.id),'[]'::jsonb) into refs from (select o.id,round(o.total::numeric*100)::bigint gross,(o.created_at at time zone 'America/Sao_Paulo')::date day,o.created_at from public.orders o where o.restaurant_id=p_restaurant and o.status='done' and o.is_test is distinct from true and round(o.total::numeric*100)>0 and o.created_at>=(first_day::timestamp at time zone 'America/Sao_Paulo') and o.created_at<(next_day::timestamp at time zone 'America/Sao_Paulo') and o.created_at<=statement_timestamp() order by o.created_at desc,o.id limit 100) q;
+ return jsonb_build_object('cents',cents,'count',n,'orders',refs);
+end $finance$;
+revoke all on function finance_operational_private.sales(uuid,text) from public,anon,authenticated;
+create function finance_operational_private.save_revision(p_restaurant uuid,p_expected integer,p_payload jsonb) returns integer language plpgsql security definer set search_path='' as $finance$
 declare previous integer; next_revision integer; first_month date; today date; last_month date;
 begin
  perform finance_operational_private.require_owner(p_restaurant);
