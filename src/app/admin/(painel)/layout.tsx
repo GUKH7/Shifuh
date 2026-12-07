@@ -13,6 +13,7 @@ const ADMIN_SEARCH_ITEMS = [
   { label: "Dashboard", href: "/admin", keywords: ["inicio", "dashboard", "resumo", "painel"] },
   { label: "Pedidos", href: "/admin/orders", keywords: ["pedido", "pedidos", "entregas", "fila"] },
   { label: "Histórico", href: "/admin/history", keywords: ["historico", "vendas", "concluidos"] },
+  { label: "Financeiro", href: "/admin/finance", keywords: ["financeiro", "caixa", "receitas", "despesas", "saldo"] },
   { label: "Cardápios", href: "/admin/menu", keywords: ["cardapio", "menu", "produtos", "categorias"] },
   { label: "Clientes", href: "/admin/clients", keywords: ["clientes", "crm", "contatos"] },
   { label: "Adicionar pontos", href: "/admin/pontos", keywords: ["pontos", "credito", "crédito", "fidelidade", "presencial", "cliente"] },

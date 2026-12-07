@@ -1,0 +1,44 @@
+import { expect, test } from "@playwright/test";
+test("Financeiro operacional local: vendas da loja e competência real",async({page})=>{
+  test.setTimeout(90000);
+  await page.goto("/admin/login");
+  await page.getByPlaceholder("seu@email.com").fill(process.env.E2E_ADMIN_EMAIL!);
+  await page.getByPlaceholder("••••••••").fill(process.env.E2E_ADMIN_PASSWORD!);
+  await page.getByRole("button",{name:"Entrar agora"}).click();
+  await page.waitForURL(url=>url.pathname==="/admin",{timeout:20000});
+  await page.goto("/admin/finance?mode=operational");
+  await expect(page.getByText("Financeiro ativado nesta loja.",{exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Planejamento mensal"})).toBeVisible();
+  const sales=page.getByLabel("Vendas realizadas (R$)");
+  await expect(sales).toBeDisabled();
+  expect(Number(await sales.inputValue())).toBeGreaterThan(0);
+  await expect(page.getByRole("button",{name:"Restaurar exemplo"})).toHaveCount(0);
+  await page.getByRole("button",{name:"Contas",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Pedidos e repasses",exact:true})).toBeVisible();
+  // The same description also exists in the cash movement history. Scope
+  // this assertion to the unique receivable generated from the seeded order.
+  const receivable=page.locator('article[data-finance-bill^="order-f1000000-0000-4000-8000-000000000002-"]');
+  await expect(receivable).toHaveCount(1);
+  await expect(receivable).toBeVisible();
+  await expect(receivable.getByText("Repasse teste local",{exact:true})).toBeVisible();
+  await expect(receivable).toContainText(/Pendente R\$\s*198,00/);
+  await page.getByRole("button",{name:"Resultados",exact:true}).click();
+  await page.getByRole("checkbox",{name:"Confirmei todas as vendas brutas e despesas da competência, sem duplicar taxas ou repasses."}).check();
+  await expect(page.getByRole("button",{name:"Fechar competência",exact:true})).toBeDisabled();
+  const revision=page.getByRole("status").filter({hasText:/Revisão \d+/});
+  await expect(revision).toHaveCount(1);
+  const previous=Number((await revision.innerText()).match(/Revisão (\d+)/)?.[1]);
+  expect(previous).toBeGreaterThanOrEqual(4);
+  await page.getByRole("button",{name:"Salvar alterações",exact:true}).click();
+  await expect(revision).toContainText("Alterações gravadas.");
+  await expect(revision).toContainText("Revisão "+(previous+1)+" ·");
+  await page.reload();
+  await expect(page.getByRole("heading",{name:"Planejamento mensal"})).toBeVisible();
+  await expect(revision).toContainText("Revisão "+(previous+1)+" ·");
+  await expect(sales).toBeDisabled();
+  expect(Number(await sales.inputValue())).toBeGreaterThan(0);
+  await page.getByRole("button",{name:"Contas",exact:true}).click();
+  await expect(receivable).toBeVisible();
+  await expect(receivable).toContainText(/Pendente R\$\s*198,00/);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width+2);
+});

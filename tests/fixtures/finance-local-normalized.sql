@@ -1,0 +1,239 @@
+-- Disposable local Supabase only. Never install as a production migration.
+begin;
+create schema if not exists finance_local_private;
+revoke all on schema finance_local_private from public,anon,authenticated;
+grant usage on schema finance_local_private to authenticated;
+create table finance_local_private.revisions (
+ restaurant_id uuid not null references public.restaurants(id) on delete cascade,
+ revision integer not null check(revision between 1 and 10000),
+ created_by uuid not null references auth.users(id),
+ created_at timestamptz not null default now(),
+ primary key(restaurant_id,revision)
+);
+create table finance_local_private.accounts (
+ restaurant_id uuid not null, revision integer not null,
+ "id" text not null check ("id" ~ '^[a-zA-Z0-9_-]{1,80}$'),
+ "name" text not null check (length(btrim("name")) between 1 and 120),
+ "kind" text not null check ("kind" in ('cash','bank','platform')),
+ "openingCents" bigint not null check ("openingCents" between 0 and 100000000),
+ primary key(restaurant_id,revision,"id"),
+ foreign key(restaurant_id,revision) references finance_local_private.revisions(restaurant_id,revision) on delete cascade
+);
+create table finance_local_private.categories (
+ restaurant_id uuid not null, revision integer not null,
+ "id" text not null check ("id" ~ '^[a-zA-Z0-9_-]{1,80}$'),
+ "name" text not null check (length(btrim("name")) between 1 and 120),
+ "kind" text not null check ("kind" in ('income','expense')),
+ primary key(restaurant_id,revision,"id"),
+ foreign key(restaurant_id,revision) references finance_local_private.revisions(restaurant_id,revision) on delete cascade
+);
+create table finance_local_private.rules (
+ restaurant_id uuid not null, revision integer not null,
+ "id" text not null check ("id" ~ '^[a-zA-Z0-9_-]{1,80}$'),
+ "description" text not null check (length(btrim("description")) between 1 and 120),
+ "kind" text not null check ("kind" in ('income','expense')),
+ "nature" text not null check ("nature" in ('fixed','variable','occasional')),
+ "categoryId" text not null check ("categoryId" ~ '^[a-zA-Z0-9_-]{1,80}$'),
+ "estimate" bigint not null check ("estimate" between 0 and 100000000),
+ "firstMonth" text not null check ("firstMonth" in ('2026-12','2027-01','2027-02')),
+ "dueDay" integer not null check ("dueDay" between 1 and 31),
+ "recurring" boolean not null,
+ primary key(restaurant_id,revision,"id"),
+ foreign key(restaurant_id,revision) references finance_local_private.revisions(restaurant_id,revision) on delete cascade,
+ foreign key (restaurant_id,revision,"categoryId") references finance_local_private.categories(restaurant_id,revision,"id"),
+ check (nature<>'occasional' or not recurring)
+);
+create table finance_local_private.bills (
+ restaurant_id uuid not null, revision integer not null,
+ "id" text not null check ("id" ~ '^[a-zA-Z0-9_-]{1,80}$'),
+ "ruleId" text not null check ("ruleId" ~ '^[a-zA-Z0-9_-]{1,80}$'),
+ "month" text not null check ("month" in ('2026-12','2027-01','2027-02')),
+ "due" date not null check ("due" between date '2026-12-01' and date '2027-02-28'),
+ "description" text not null check (length(btrim("description")) between 1 and 120),
+ "kind" text not null check ("kind" in ('income','expense')),
+ "nature" text not null check ("nature" in ('fixed','variable','occasional')),
+ "categoryId" text not null check ("categoryId" ~ '^[a-zA-Z0-9_-]{1,80}$'),
+ "estimate" bigint not null check ("estimate" between 0 and 100000000),
+ "actual" bigint check ("actual" between 0 and 100000000),
+ "settled" boolean not null,
+ "paid" bigint not null check ("paid" between 0 and 100000000),
+ "locked" boolean not null,
+ primary key(restaurant_id,revision,"id"),
+ foreign key(restaurant_id,revision) references finance_local_private.revisions(restaurant_id,revision) on delete cascade,
+ foreign key (restaurant_id,revision,"ruleId") references finance_local_private.rules(restaurant_id,revision,"id"),
+ foreign key (restaurant_id,revision,"categoryId") references finance_local_private.categories(restaurant_id,revision,"id"),
+ unique(restaurant_id,revision,"ruleId",month),
+ check (paid<=coalesce(actual,0) and (not settled or actual is not null and paid=actual) and (actual is null or actual=0 or settled=(paid=actual)))
+);
+create table finance_local_private.movements (
+ restaurant_id uuid not null, revision integer not null,
+ "id" text not null check ("id" ~ '^[a-zA-Z0-9_-]{1,80}$'),
+ "date" date not null check ("date" between date '2026-12-01' and date '2027-02-28'),
+ "accountId" text not null check ("accountId" ~ '^[a-zA-Z0-9_-]{1,80}$'),
+ "categoryId" text not null check ("categoryId" ~ '^[a-zA-Z0-9_-]{1,80}$'),
+ "kind" text not null check ("kind" in ('income','expense')),
+ "cents" bigint not null check ("cents" between 1 and 100000000),
+ "description" text not null check (length(btrim("description")) between 1 and 120),
+ "billId" text,
+ "reversalOf" text,
+ primary key(restaurant_id,revision,"id"),
+ foreign key(restaurant_id,revision) references finance_local_private.revisions(restaurant_id,revision) on delete cascade,
+ foreign key (restaurant_id,revision,"accountId") references finance_local_private.accounts(restaurant_id,revision,"id"),
+ foreign key (restaurant_id,revision,"categoryId") references finance_local_private.categories(restaurant_id,revision,"id"),
+ foreign key (restaurant_id,revision,"billId") references finance_local_private.bills(restaurant_id,revision,"id"),
+ foreign key (restaurant_id,revision,"reversalOf") references finance_local_private.movements(restaurant_id,revision,"id"),
+ unique(restaurant_id,revision,"reversalOf")
+);
+create table finance_local_private.orders (
+ restaurant_id uuid not null, revision integer not null,
+ "id" text not null check ("id" ~ '^[a-zA-Z0-9_-]{1,80}$'),
+ "month" text not null check ("month" in ('2026-12','2027-01','2027-02')),
+ "gross" bigint not null check ("gross" between 1 and 100000000),
+ "fees" bigint not null check ("fees" between 0 and 100000000),
+ "net" bigint not null check ("net" between 0 and 100000000),
+ "dueDay" integer not null check ("dueDay" between 1 and 31),
+ primary key(restaurant_id,revision,"id"),
+ foreign key(restaurant_id,revision) references finance_local_private.revisions(restaurant_id,revision) on delete cascade,
+ check (fees<gross and net=gross-fees)
+);
+create table finance_local_private.assumptions (
+ restaurant_id uuid not null, revision integer not null,
+ "month" text not null check ("month" in ('2026-12','2027-01','2027-02')),
+ "budgetRevenue" bigint not null check ("budgetRevenue" between 0 and 100000000),
+ "salesToDate" bigint not null check ("salesToDate" between 0 and 100000000),
+ "elapsedDays" integer not null check ("elapsedDays" between 0 and 31),
+ "operatingDays" integer not null check ("operatingDays" between 1 and 31),
+ "targetMargin" double precision not null check ("targetMargin">=0 and "targetMargin"<100),
+ "ticketCents" bigint not null check ("ticketCents" between 0 and 100000000),
+ primary key(restaurant_id,revision,"month"),
+ foreign key(restaurant_id,revision) references finance_local_private.revisions(restaurant_id,revision) on delete cascade,
+ check ("elapsedDays"<="operatingDays" and ("elapsedDays">0 or "salesToDate"=0))
+);
+create table finance_local_private.closings (
+ restaurant_id uuid not null, revision integer not null,
+ "month" text not null check ("month" in ('2026-12','2027-01','2027-02')),
+ "revenue" bigint not null check ("revenue" between 0 and 100000000),
+ "expenses" bigint not null check ("expenses">=0),
+ "fees" bigint not null check ("fees">=0),
+ "result" bigint not null,
+ "margin" double precision,
+ "budgetRevenue" bigint not null check ("budgetRevenue" between 0 and 100000000),
+ "budgetExpense" bigint not null check ("budgetExpense">=0),
+ "budgetResult" bigint not null,
+ primary key(restaurant_id,revision,"month"),
+ foreign key(restaurant_id,revision) references finance_local_private.revisions(restaurant_id,revision) on delete cascade
+);
+alter table finance_local_private.revisions enable row level security;
+revoke all on finance_local_private.revisions from public,anon,authenticated;
+create policy owner_read on finance_local_private.revisions for select to authenticated using (exists (select 1 from public.restaurant_members m where m.restaurant_id=revisions.restaurant_id and m.user_id=(select auth.uid()) and m.role='owner'));
+alter table finance_local_private.accounts enable row level security;
+revoke all on finance_local_private.accounts from public,anon,authenticated;
+create policy owner_read on finance_local_private.accounts for select to authenticated using (exists (select 1 from public.restaurant_members m where m.restaurant_id=accounts.restaurant_id and m.user_id=(select auth.uid()) and m.role='owner'));
+alter table finance_local_private.categories enable row level security;
+revoke all on finance_local_private.categories from public,anon,authenticated;
+create policy owner_read on finance_local_private.categories for select to authenticated using (exists (select 1 from public.restaurant_members m where m.restaurant_id=categories.restaurant_id and m.user_id=(select auth.uid()) and m.role='owner'));
+alter table finance_local_private.rules enable row level security;
+revoke all on finance_local_private.rules from public,anon,authenticated;
+create policy owner_read on finance_local_private.rules for select to authenticated using (exists (select 1 from public.restaurant_members m where m.restaurant_id=rules.restaurant_id and m.user_id=(select auth.uid()) and m.role='owner'));
+alter table finance_local_private.bills enable row level security;
+revoke all on finance_local_private.bills from public,anon,authenticated;
+create policy owner_read on finance_local_private.bills for select to authenticated using (exists (select 1 from public.restaurant_members m where m.restaurant_id=bills.restaurant_id and m.user_id=(select auth.uid()) and m.role='owner'));
+alter table finance_local_private.movements enable row level security;
+revoke all on finance_local_private.movements from public,anon,authenticated;
+create policy owner_read on finance_local_private.movements for select to authenticated using (exists (select 1 from public.restaurant_members m where m.restaurant_id=movements.restaurant_id and m.user_id=(select auth.uid()) and m.role='owner'));
+alter table finance_local_private.orders enable row level security;
+revoke all on finance_local_private.orders from public,anon,authenticated;
+create policy owner_read on finance_local_private.orders for select to authenticated using (exists (select 1 from public.restaurant_members m where m.restaurant_id=orders.restaurant_id and m.user_id=(select auth.uid()) and m.role='owner'));
+alter table finance_local_private.assumptions enable row level security;
+revoke all on finance_local_private.assumptions from public,anon,authenticated;
+create policy owner_read on finance_local_private.assumptions for select to authenticated using (exists (select 1 from public.restaurant_members m where m.restaurant_id=assumptions.restaurant_id and m.user_id=(select auth.uid()) and m.role='owner'));
+alter table finance_local_private.closings enable row level security;
+revoke all on finance_local_private.closings from public,anon,authenticated;
+create policy owner_read on finance_local_private.closings for select to authenticated using (exists (select 1 from public.restaurant_members m where m.restaurant_id=closings.restaurant_id and m.user_id=(select auth.uid()) and m.role='owner'));
+create function finance_local_private.require_owner(p_restaurant uuid) returns void language plpgsql security definer set search_path='' as $$
+begin
+ if auth.uid() is null or not exists(select 1 from public.restaurant_members m where m.restaurant_id=p_restaurant and m.user_id=auth.uid() and m.role='owner') then raise exception 'finance owner required' using errcode='42501'; end if;
+end $$;
+revoke all on function finance_local_private.require_owner(uuid) from public,anon,authenticated;
+create function finance_local_private.save_revision(p_restaurant uuid,p_expected integer,p_payload jsonb) returns integer language plpgsql security definer set search_path='' as $$
+declare previous integer; next_revision integer;
+begin
+ perform finance_local_private.require_owner(p_restaurant);
+ if p_expected is null or p_expected<0 or p_payload is null or octet_length(p_payload::text)>2000000 or p_payload->>'version' is distinct from '1' or jsonb_typeof(p_payload->'assumptions') is distinct from 'object' then raise exception 'invalid finance payload' using errcode='22023'; end if;
+ if jsonb_typeof(p_payload#>'{ledger,accounts}') is distinct from 'array' or jsonb_array_length(p_payload#>'{ledger,accounts}')>100 then raise exception 'invalid accounts' using errcode='22023'; end if;
+ if jsonb_typeof(p_payload#>'{ledger,categories}') is distinct from 'array' or jsonb_array_length(p_payload#>'{ledger,categories}')>100 then raise exception 'invalid categories' using errcode='22023'; end if;
+ if jsonb_typeof(p_payload#>'{plan,rules}') is distinct from 'array' or jsonb_array_length(p_payload#>'{plan,rules}')>300 then raise exception 'invalid rules' using errcode='22023'; end if;
+ if jsonb_typeof(p_payload#>'{plan,bills}') is distinct from 'array' or jsonb_array_length(p_payload#>'{plan,bills}')>900 then raise exception 'invalid bills' using errcode='22023'; end if;
+ if jsonb_typeof(p_payload#>'{ledger,movements}') is distinct from 'array' or jsonb_array_length(p_payload#>'{ledger,movements}')>10000 then raise exception 'invalid movements' using errcode='22023'; end if;
+ if jsonb_typeof(p_payload->'orders') is distinct from 'array' or jsonb_array_length(p_payload->'orders')>150 then raise exception 'invalid orders' using errcode='22023'; end if;
+ if jsonb_typeof(p_payload->'closings') is distinct from 'array' or jsonb_array_length(p_payload->'closings')>3 then raise exception 'invalid closings' using errcode='22023'; end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('finance-normalized:'||p_restaurant::text,0));
+ select coalesce(max(revision),0) into previous from finance_local_private.revisions where restaurant_id=p_restaurant;
+ if previous<>p_expected then raise exception 'finance revision conflict' using errcode='40001'; end if;
+ next_revision:=previous+1;
+ insert into finance_local_private.revisions(restaurant_id,revision,created_by) values(p_restaurant,next_revision,auth.uid());
+ insert into finance_local_private.accounts(restaurant_id,revision,"id","name","kind","openingCents") select p_restaurant,next_revision,"id","name","kind","openingCents" from jsonb_to_recordset(p_payload#>'{ledger,accounts}') as x("id" text,"name" text,"kind" text,"openingCents" bigint);
+ insert into finance_local_private.categories(restaurant_id,revision,"id","name","kind") select p_restaurant,next_revision,"id","name","kind" from jsonb_to_recordset(p_payload#>'{ledger,categories}') as x("id" text,"name" text,"kind" text);
+ insert into finance_local_private.rules(restaurant_id,revision,"id","description","kind","nature","categoryId","estimate","firstMonth","dueDay","recurring") select p_restaurant,next_revision,"id","description","kind","nature","categoryId","estimate","firstMonth","dueDay","recurring" from jsonb_to_recordset(p_payload#>'{plan,rules}') as x("id" text,"description" text,"kind" text,"nature" text,"categoryId" text,"estimate" bigint,"firstMonth" text,"dueDay" integer,"recurring" boolean);
+ insert into finance_local_private.bills(restaurant_id,revision,"id","ruleId","month","due","description","kind","nature","categoryId","estimate","actual","settled","paid","locked") select p_restaurant,next_revision,"id","ruleId","month","due","description","kind","nature","categoryId","estimate","actual","settled","paid","locked" from jsonb_to_recordset(p_payload#>'{plan,bills}') as x("id" text,"ruleId" text,"month" text,"due" date,"description" text,"kind" text,"nature" text,"categoryId" text,"estimate" bigint,"actual" bigint,"settled" boolean,"paid" bigint,"locked" boolean);
+ insert into finance_local_private.movements(restaurant_id,revision,"id","date","accountId","categoryId","kind","cents","description","billId","reversalOf") select p_restaurant,next_revision,"id","date","accountId","categoryId","kind","cents","description","billId","reversalOf" from jsonb_to_recordset(p_payload#>'{ledger,movements}') as x("id" text,"date" date,"accountId" text,"categoryId" text,"kind" text,"cents" bigint,"description" text,"billId" text,"reversalOf" text);
+ insert into finance_local_private.orders(restaurant_id,revision,"id","month","gross","fees","net","dueDay") select p_restaurant,next_revision,"id","month","gross","fees","net","dueDay" from jsonb_to_recordset(p_payload->'orders') as x("id" text,"month" text,"gross" bigint,"fees" bigint,"net" bigint,"dueDay" integer);
+ insert into finance_local_private.assumptions(restaurant_id,revision,"month","budgetRevenue","salesToDate","elapsedDays","operatingDays","targetMargin","ticketCents") select p_restaurant,next_revision,"month","budgetRevenue","salesToDate","elapsedDays","operatingDays","targetMargin","ticketCents" from jsonb_to_recordset((select coalesce(jsonb_agg(value || jsonb_build_object('month',key)),'[]'::jsonb) from jsonb_each(p_payload->'assumptions'))) as x("month" text,"budgetRevenue" bigint,"salesToDate" bigint,"elapsedDays" integer,"operatingDays" integer,"targetMargin" double precision,"ticketCents" bigint);
+ insert into finance_local_private.closings(restaurant_id,revision,"month","revenue","expenses","fees","result","margin","budgetRevenue","budgetExpense","budgetResult") select p_restaurant,next_revision,"month","revenue","expenses","fees","result","margin","budgetRevenue","budgetExpense","budgetResult" from jsonb_to_recordset(p_payload->'closings') as x("month" text,"revenue" bigint,"expenses" bigint,"fees" bigint,"result" bigint,"margin" double precision,"budgetRevenue" bigint,"budgetExpense" bigint,"budgetResult" bigint);
+ -- Validate references, recurring bills and all materialized periods.
+ if exists(select 1 from finance_local_private.rules r join finance_local_private.categories c on (c.restaurant_id,c.revision,c.id)=(r.restaurant_id,r.revision,r."categoryId") where r.restaurant_id=p_restaurant and r.revision=next_revision and r.kind<>c.kind)
+ or exists(select 1 from finance_local_private.movements m join finance_local_private.categories c on (c.restaurant_id,c.revision,c.id)=(m.restaurant_id,m.revision,m."categoryId") where m.restaurant_id=p_restaurant and m.revision=next_revision and m.kind<>c.kind)
+ or exists(select 1 from finance_local_private.bills b join finance_local_private.rules r on (r.restaurant_id,r.revision,r.id)=(b.restaurant_id,b.revision,b."ruleId") where b.restaurant_id=p_restaurant and b.revision=next_revision and (b.id<>r.id||'-'||b.month or not (b.month=r."firstMonth" or r.recurring and b.month>r."firstMonth") or (b.kind,b.nature,b."categoryId",b.estimate,b.description) is distinct from (r.kind,r.nature,r."categoryId",r.estimate,r.description) or b.due<>(b.month||'-01')::date+least(r."dueDay",extract(day from ((b.month||'-01')::date+interval '1 month - 1 day'))::integer)-1))
+ or exists(select 1 from finance_local_private.rules r cross join (values ('2026-12'),('2027-01'),('2027-02')) mm(month) where r.restaurant_id=p_restaurant and r.revision=next_revision and (mm.month=r."firstMonth" or r.recurring and mm.month>r."firstMonth") and not exists(select 1 from finance_local_private.bills b where (b.restaurant_id,b.revision,b."ruleId",b.month)=(r.restaurant_id,r.revision,r.id,mm.month)))
+ then raise exception 'invalid finance relationships' using errcode='23514'; end if;
+ -- A retained fee is not a cash payment. Only a real linked simulated order can justify it.
+ if exists(select 1 from finance_local_private.orders o where o.restaurant_id=p_restaurant and o.revision=next_revision and (
+ not exists(select 1 from finance_local_private.bills b where b.restaurant_id=p_restaurant and b.revision=next_revision and b."ruleId"='order-'||o.id and b.month=o.month and b.kind='income' and b.locked and b.actual=o.net and b.estimate=o.net and b."categoryId"='sales')
+ or (o.fees>0 and not exists(select 1 from finance_local_private.bills b where b.restaurant_id=p_restaurant and b.revision=next_revision and b."ruleId"='fee-'||o.id and b.month=o.month and b.kind='expense' and b.locked and b.actual=o.fees and b.estimate=o.fees and b.paid=o.fees and b.settled and b."categoryId"='fees'))))
+ or exists(select 1 from finance_local_private.bills b where b.restaurant_id=p_restaurant and b.revision=next_revision and b.locked and not exists(select 1 from finance_local_private.orders o where o.restaurant_id=p_restaurant and o.revision=next_revision and o.month=b.month and (b."ruleId"='order-'||o.id or (o.fees>0 and b."ruleId"='fee-'||o.id))))
+ then raise exception 'invalid order or retained fee' using errcode='23514'; end if;
+ if exists(select 1 from finance_local_private.movements m join finance_local_private.bills b on (b.restaurant_id,b.revision,b.id)=(m.restaurant_id,m.revision,m."billId") where m.restaurant_id=p_restaurant and m.revision=next_revision and ((m.kind,m."categoryId") is distinct from (b.kind,b."categoryId") or b.locked and b.kind='expense'))
+ or exists(select 1 from finance_local_private.movements m join finance_local_private.movements o on (o.restaurant_id,o.revision,o.id)=(m.restaurant_id,m.revision,m."reversalOf") where m.restaurant_id=p_restaurant and m.revision=next_revision and (m.id=o.id or o."reversalOf" is not null or m.date<o.date or (m."billId",m."accountId",m."categoryId",m.kind,m.cents) is distinct from (o."billId",o."accountId",o."categoryId",o.kind,o.cents)))
+ or exists(select 1 from finance_local_private.bills b where b.restaurant_id=p_restaurant and b.revision=next_revision and not (b.locked and b.kind='expense') and b.paid<>coalesce((select sum(case when m."reversalOf" is null then m.cents else -m.cents end) from finance_local_private.movements m where (m.restaurant_id,m.revision,m."billId")=(b.restaurant_id,b.revision,b.id)),0))
+ then raise exception 'invalid settlement or reversal' using errcode='23514'; end if;
+ -- Validate closing against confirmed accrual data, not cash or net payouts.
+ if exists(select 1 from finance_local_private.assumptions a where a.restaurant_id=p_restaurant and a.revision=next_revision and a."operatingDays">extract(day from ((a.month||'-01')::date+interval '1 month - 1 day')))
+ or exists(select 1 from finance_local_private.closings c left join finance_local_private.assumptions a on (a.restaurant_id,a.revision,a.month)=(c.restaurant_id,c.revision,c.month) where c.restaurant_id=p_restaurant and c.revision=next_revision and (
+ a.month is null or a."elapsedDays"<>a."operatingDays" or c.revenue<>a."salesToDate" or c."budgetRevenue"<>a."budgetRevenue"
+ or c.revenue<coalesce((select sum(o.gross) from finance_local_private.orders o where o.restaurant_id=p_restaurant and o.revision=next_revision and o.month=c.month),0)
+ or c.fees<>coalesce((select sum(o.fees) from finance_local_private.orders o where o.restaurant_id=p_restaurant and o.revision=next_revision and o.month=c.month),0)
+ or exists(select 1 from finance_local_private.bills b where b.restaurant_id=p_restaurant and b.revision=next_revision and b.month=c.month and b.kind='expense' and b.actual is null)
+ or c.expenses<>coalesce((select sum(b.actual) from finance_local_private.bills b where b.restaurant_id=p_restaurant and b.revision=next_revision and b.month=c.month and b.kind='expense'),0)
+ or c."budgetExpense"<>coalesce((select sum(b.estimate) from finance_local_private.bills b where b.restaurant_id=p_restaurant and b.revision=next_revision and b.month=c.month and b.kind='expense'),0)
+ or c.result<>c.revenue-c.expenses or c."budgetResult"<>c."budgetRevenue"-c."budgetExpense"
+ or (c.revenue=0 and c.margin is not null) or (c.revenue>0 and (c.margin is null or not (abs(c.margin-100.0*c.result/c.revenue)<0.000001)))))
+ then raise exception 'invalid monthly closing' using errcode='23514'; end if;
+ -- Prior revision is immutable. No deleting or rewriting confirmed cash, source rules, orders or closings.
+ if exists(select 1 from finance_local_private.accounts old where old.restaurant_id=p_restaurant and old.revision=previous and not exists(select 1 from finance_local_private.accounts n where n.restaurant_id=p_restaurant and n.revision=next_revision and n."id"=old."id" and (to_jsonb(n)-'revision')=(to_jsonb(old)-'revision'))) then raise exception 'immutable accounts' using errcode='23514'; end if;
+ if exists(select 1 from finance_local_private.categories old where old.restaurant_id=p_restaurant and old.revision=previous and not exists(select 1 from finance_local_private.categories n where n.restaurant_id=p_restaurant and n.revision=next_revision and n."id"=old."id" and (to_jsonb(n)-'revision')=(to_jsonb(old)-'revision'))) then raise exception 'immutable categories' using errcode='23514'; end if;
+ if exists(select 1 from finance_local_private.rules old where old.restaurant_id=p_restaurant and old.revision=previous and not exists(select 1 from finance_local_private.rules n where n.restaurant_id=p_restaurant and n.revision=next_revision and n."id"=old."id" and (to_jsonb(n)-'revision')=(to_jsonb(old)-'revision'))) then raise exception 'immutable rules' using errcode='23514'; end if;
+ if exists(select 1 from finance_local_private.movements old where old.restaurant_id=p_restaurant and old.revision=previous and not exists(select 1 from finance_local_private.movements n where n.restaurant_id=p_restaurant and n.revision=next_revision and n."id"=old."id" and (to_jsonb(n)-'revision')=(to_jsonb(old)-'revision'))) then raise exception 'immutable movements' using errcode='23514'; end if;
+ if exists(select 1 from finance_local_private.orders old where old.restaurant_id=p_restaurant and old.revision=previous and not exists(select 1 from finance_local_private.orders n where n.restaurant_id=p_restaurant and n.revision=next_revision and n."id"=old."id" and (to_jsonb(n)-'revision')=(to_jsonb(old)-'revision'))) then raise exception 'immutable orders' using errcode='23514'; end if;
+ if exists(select 1 from finance_local_private.closings old where old.restaurant_id=p_restaurant and old.revision=previous and not exists(select 1 from finance_local_private.closings n where n.restaurant_id=p_restaurant and n.revision=next_revision and n."month"=old."month" and (to_jsonb(n)-'revision')=(to_jsonb(old)-'revision'))) then raise exception 'immutable closings' using errcode='23514'; end if;
+ if exists(select 1 from finance_local_private.bills old join finance_local_private.closings c on (c.restaurant_id,c.revision,c.month)=(old.restaurant_id,old.revision,old.month) where old.restaurant_id=p_restaurant and old.revision=previous and not exists(select 1 from finance_local_private.bills n where n.restaurant_id=p_restaurant and n.revision=next_revision and n.id=old.id and (to_jsonb(n)-'revision'-'paid'-'settled')=(to_jsonb(old)-'revision'-'paid'-'settled')))
+ or exists(select 1 from finance_local_private.bills n join finance_local_private.closings c on c.restaurant_id=n.restaurant_id and c.revision=previous and c.month=n.month where n.restaurant_id=p_restaurant and n.revision=next_revision and not exists(select 1 from finance_local_private.bills old where old.restaurant_id=p_restaurant and old.revision=previous and old.id=n.id))
+ or exists(select 1 from finance_local_private.assumptions old join finance_local_private.closings c on (c.restaurant_id,c.revision,c.month)=(old.restaurant_id,old.revision,old.month) where old.restaurant_id=p_restaurant and old.revision=previous and not exists(select 1 from finance_local_private.assumptions n where n.restaurant_id=p_restaurant and n.revision=next_revision and n.month=old.month and (to_jsonb(n)-'revision')=(to_jsonb(old)-'revision')))
+ then raise exception 'closed competence immutable' using errcode='23514'; end if;
+ return next_revision;
+end $$;
+create function finance_local_private.load_revision(p_restaurant uuid) returns jsonb language plpgsql security definer set search_path='' as $$
+declare latest integer;
+begin
+ perform finance_local_private.require_owner(p_restaurant);
+ select max(revision) into latest from finance_local_private.revisions where restaurant_id=p_restaurant;
+ if latest is null then return null; end if;
+ return jsonb_build_object('revision',latest,'payload',jsonb_build_object('version',1,'ledger',jsonb_build_object('accounts',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') order by x."id"),'[]'::jsonb) from finance_local_private.accounts x where x.restaurant_id=p_restaurant and x.revision=latest),'categories',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') order by x."id"),'[]'::jsonb) from finance_local_private.categories x where x.restaurant_id=p_restaurant and x.revision=latest),'movements',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') order by x."id"),'[]'::jsonb) from finance_local_private.movements x where x.restaurant_id=p_restaurant and x.revision=latest)), 'plan',jsonb_build_object('rules',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') order by x."id"),'[]'::jsonb) from finance_local_private.rules x where x.restaurant_id=p_restaurant and x.revision=latest),'bills',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') || jsonb_build_object('actual',x.actual) order by x."id"),'[]'::jsonb) from finance_local_private.bills x where x.restaurant_id=p_restaurant and x.revision=latest)), 'assumptions',(select coalesce(jsonb_object_agg(x.month,to_jsonb(x)-'restaurant_id'-'revision'-'month'),'{}'::jsonb) from finance_local_private.assumptions x where x.restaurant_id=p_restaurant and x.revision=latest),'orders',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') order by x."id"),'[]'::jsonb) from finance_local_private.orders x where x.restaurant_id=p_restaurant and x.revision=latest),'closings',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') || jsonb_build_object('margin',x.margin) order by x."month"),'[]'::jsonb) from finance_local_private.closings x where x.restaurant_id=p_restaurant and x.revision=latest)));
+end $$;
+revoke all on function finance_local_private.save_revision(uuid,integer,jsonb),finance_local_private.load_revision(uuid) from public,anon,authenticated;
+grant execute on function finance_local_private.save_revision(uuid,integer,jsonb),finance_local_private.load_revision(uuid) to authenticated;
+create function public.finance_local_save_normalized(p_restaurant uuid,p_expected integer,p_payload jsonb) returns integer language sql security invoker set search_path='' as $$ select finance_local_private.save_revision(p_restaurant,p_expected,p_payload) $$;
+create function public.finance_local_load_normalized(p_restaurant uuid) returns jsonb language sql security invoker set search_path='' as $$ select finance_local_private.load_revision(p_restaurant) $$;
+revoke all on function public.finance_local_save_normalized(uuid,integer,jsonb),public.finance_local_load_normalized(uuid) from public,anon,authenticated;
+grant execute on function public.finance_local_save_normalized(uuid,integer,jsonb),public.finance_local_load_normalized(uuid) to authenticated;
+notify pgrst,'reload schema';
+commit;

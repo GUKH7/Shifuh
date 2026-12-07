@@ -25,7 +25,8 @@
       "fix/ifood-merchant-isolation-20261127": false,
       "feat/ifood-orders-only-cutover-20261127": false,
       "feat/consumer-experience-v2-1": false,
-      "feat/management-intelligence-v1-20261205": false
+      "feat/management-intelligence-v1-20261205": false,
+      "feat/finance-v1-20261205": false
     }
   }
 }
