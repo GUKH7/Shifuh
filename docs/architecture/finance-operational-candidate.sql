@@ -158,21 +158,23 @@ create policy owner_read on finance_operational_private.assumptions for select t
 alter table finance_operational_private.closings enable row level security;
 revoke all on finance_operational_private.closings from public,anon,authenticated;
 create policy owner_read on finance_operational_private.closings for select to authenticated using (exists (select 1 from public.restaurant_members m where m.restaurant_id=closings.restaurant_id and m.user_id=(select auth.uid()) and m.role='owner'));
-create function finance_operational_private.prevent_start_change() returns trigger language plpgsql security invoker set search_path='' as $finance$
+create function finance_operational_private.prevent_start_change() returns trigger language plpgsql security invoker set search_path='' as $finance_start$
 begin
  if new.start_month is distinct from old.start_month and exists(select 1 from finance_operational_private.revisions r where r.restaurant_id=old.restaurant_id) then raise exception 'finance start month immutable'; end if;
  return new;
-end $finance$;
+end;
+$finance_start$;
 revoke all on function finance_operational_private.prevent_start_change() from public,anon,authenticated;
 create trigger finance_start_immutable before update on finance_operational_private.activation for each row execute function finance_operational_private.prevent_start_change();
-create function finance_operational_private.require_owner(p_restaurant uuid) returns void language plpgsql security definer set search_path='' as $$
+create function finance_operational_private.require_owner(p_restaurant uuid) returns void language plpgsql security definer set search_path='' as $finance_owner$
 begin
  if auth.uid() is null or not exists(select 1 from public.restaurant_members m where m.restaurant_id=p_restaurant and m.user_id=auth.uid() and m.role='owner') then raise exception 'finance owner required' using errcode='42501'; end if;
  if not exists(select 1 from finance_operational_private.activation a where a.restaurant_id=p_restaurant and a.enabled) then raise exception 'finance disabled' using errcode='42501'; end if;
-end $finance$;
+end;
+$finance_owner$;
 revoke all on function finance_operational_private.require_owner(uuid) from public,anon,authenticated;
 -- Read-only aggregate of existing orders. No trigger, update or payment inference.
-create function finance_operational_private.sales(p_restaurant uuid,p_month text) returns jsonb language plpgsql stable security definer set search_path='' as $finance$
+create function finance_operational_private.sales(p_restaurant uuid,p_month text) returns jsonb language plpgsql stable security definer set search_path='' as $finance_sales$
 declare first_day date; next_day date; cents bigint; n bigint; refs jsonb;
 begin
  perform finance_operational_private.require_owner(p_restaurant);
@@ -183,9 +185,10 @@ begin
  if cents>100000000 then raise exception 'source total outside pilot limit'; end if;
  select coalesce(jsonb_agg(jsonb_build_object('id',q.id,'gross',q.gross,'day',q.day) order by q.created_at desc,q.id),'[]'::jsonb) into refs from (select o.id,round(o.total::numeric*100)::bigint gross,(o.created_at at time zone 'America/Sao_Paulo')::date day,o.created_at from public.orders o where o.restaurant_id=p_restaurant and o.status='done' and o.is_test is distinct from true and round(o.total::numeric*100)>0 and o.created_at>=(first_day::timestamp at time zone 'America/Sao_Paulo') and o.created_at<(next_day::timestamp at time zone 'America/Sao_Paulo') and o.created_at<=statement_timestamp() order by o.created_at desc,o.id limit 100) q;
  return jsonb_build_object('cents',cents,'count',n,'orders',refs);
-end $finance$;
+end;
+$finance_sales$;
 revoke all on function finance_operational_private.sales(uuid,text) from public,anon,authenticated;
-create function finance_operational_private.save_revision(p_restaurant uuid,p_expected integer,p_payload jsonb) returns integer language plpgsql security definer set search_path='' as $finance$
+create function finance_operational_private.save_revision(p_restaurant uuid,p_expected integer,p_payload jsonb) returns integer language plpgsql security definer set search_path='' as $finance_save$
 declare previous integer; next_revision integer; first_month date; today date; last_month date;
 begin
  perform finance_operational_private.require_owner(p_restaurant);
@@ -259,19 +262,21 @@ begin
  or exists(select 1 from finance_operational_private.assumptions old join finance_operational_private.closings c on (c.restaurant_id,c.revision,c.month)=(old.restaurant_id,old.revision,old.month) where old.restaurant_id=p_restaurant and old.revision=previous and not exists(select 1 from finance_operational_private.assumptions n where n.restaurant_id=p_restaurant and n.revision=next_revision and n.month=old.month and (to_jsonb(n)-'revision')=(to_jsonb(old)-'revision')))
  then raise exception 'closed competence immutable' using errcode='23514'; end if;
  return next_revision;
-end $$;
-create function finance_operational_private.load_revision(p_restaurant uuid) returns jsonb language plpgsql security definer set search_path='' as $$
+end;
+$finance_save$;
+create function finance_operational_private.load_revision(p_restaurant uuid) returns jsonb language plpgsql security definer set search_path='' as $finance_load$
 declare latest integer;
 begin
  perform finance_operational_private.require_owner(p_restaurant);
  select max(revision) into latest from finance_operational_private.revisions where restaurant_id=p_restaurant;
  if latest is null then return null; end if;
  return jsonb_build_object('revision',latest,'payload',jsonb_build_object('version',1,'ledger',jsonb_build_object('accounts',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') order by x."id"),'[]'::jsonb) from finance_operational_private.accounts x where x.restaurant_id=p_restaurant and x.revision=latest),'categories',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') order by x."id"),'[]'::jsonb) from finance_operational_private.categories x where x.restaurant_id=p_restaurant and x.revision=latest),'movements',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') order by x."id"),'[]'::jsonb) from finance_operational_private.movements x where x.restaurant_id=p_restaurant and x.revision=latest)), 'plan',jsonb_build_object('rules',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') order by x."id"),'[]'::jsonb) from finance_operational_private.rules x where x.restaurant_id=p_restaurant and x.revision=latest),'bills',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') || jsonb_build_object('actual',x.actual) order by x."id"),'[]'::jsonb) from finance_operational_private.bills x where x.restaurant_id=p_restaurant and x.revision=latest)), 'assumptions',(select coalesce(jsonb_object_agg(x.month,to_jsonb(x)-'restaurant_id'-'revision'-'month'),'{}'::jsonb) from finance_operational_private.assumptions x where x.restaurant_id=p_restaurant and x.revision=latest),'orders',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') order by x."id"),'[]'::jsonb) from finance_operational_private.orders x where x.restaurant_id=p_restaurant and x.revision=latest),'closings',(select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(x)-'restaurant_id'-'revision') || jsonb_build_object('margin',x.margin) order by x."month"),'[]'::jsonb) from finance_operational_private.closings x where x.restaurant_id=p_restaurant and x.revision=latest)));
-end $$;
+end;
+$finance_load$;
 revoke all on function finance_operational_private.save_revision(uuid,integer,jsonb),finance_operational_private.load_revision(uuid) from public,anon,authenticated;
 grant execute on function finance_operational_private.save_revision(uuid,integer,jsonb) to authenticated;
 create function public.finance_operational_save(p_restaurant uuid,p_expected integer,p_payload jsonb) returns integer language sql security invoker set search_path='' as $$ select finance_operational_private.save_revision(p_restaurant,p_expected,p_payload) $$;
-create function finance_operational_private.context(p_restaurant uuid) returns jsonb language plpgsql security definer set search_path='' as $$
+create function finance_operational_private.context(p_restaurant uuid) returns jsonb language plpgsql security definer set search_path='' as $finance_context$
 declare first_month date; today date; last_month date; sales jsonb;
 begin
  perform finance_operational_private.require_owner(p_restaurant);
@@ -281,7 +286,8 @@ begin
  if first_month is null or first_month>today or last_month>=first_month+interval '24 months' then raise exception 'invalid pilot window'; end if;
  select jsonb_object_agg(to_char(g,'YYYY-MM'),finance_operational_private.sales(p_restaurant,to_char(g,'YYYY-MM'))) into sales from generate_series(first_month::timestamp,last_month::timestamp,interval '1 month') g;
  return jsonb_build_object('startMonth',to_char(first_month,'YYYY-MM'),'today',today,'sales',sales,'saved',finance_operational_private.load_revision(p_restaurant));
-end $$;
+end;
+$finance_context$;
 revoke all on function finance_operational_private.context(uuid) from public,anon,authenticated;
 grant execute on function finance_operational_private.context(uuid) to authenticated;
 create function public.finance_operational_context(p_restaurant uuid) returns jsonb language sql security invoker set search_path='' as $$ select finance_operational_private.context(p_restaurant) $$;

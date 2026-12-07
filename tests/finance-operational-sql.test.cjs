@@ -11,16 +11,40 @@ test("operational candidate has five complete dynamic month constraints",()=>{
   for(const line of fields)assert.ok(line.includes("~ '"+pattern+"'"),line);
   assert.ok(!/2026-12|2027-01|2027-02/.test(sql));
 });
-test("candidate function boundaries and complete sales body survive source generation",()=>{
+function validateFunctionBoundaries(source){
+ const lines=source.split("\n");
+ const begins=lines.map((line,i)=>({line,i})).filter(x=>x.line.startsWith("create function "));
+ if(begins.length!==8)throw Error("Expected eight function definitions");
+ const seen=new Set();let plCount=0,wrapperCount=0;
+ for(let j=0;j<begins.length;j++){
+  const {line,i}=begins[j],stop=begins[j+1]?.i??lines.length;
+  if(line.includes("language plpgsql")){
+   const tag=line.slice(line.lastIndexOf(" as ")+4);
+   if(!/^\$finance_[a-z]+\$$/.test(tag)||seen.has(tag))throw Error("Invalid or reused delimiter: "+line);
+   seen.add(tag);plCount++;
+   const segment=lines.slice(i+1,stop);
+   const ends=segment.filter(l=>/^\$[A-Za-z_]*\$;$/.test(l));
+   if(ends.length!==1||ends[0]!==tag+";")throw Error("Mismatched function delimiter: "+line);
+   const index=segment.indexOf(tag+";");
+   if(segment[index-1]!=="end;")throw Error("Missing function terminator: "+line);
+   const whole=lines.slice(i,i+index+2).join("\n");
+   if(whole.split(tag).length!==3)throw Error("Unexpected embedded delimiter: "+line);
+  }else if(line.includes("language sql")){
+   const d=String.fromCharCode(36).repeat(2);
+   if(line.split(d).length!==3||!line.endsWith(d+";"))throw Error("Invalid wrapper delimiter: "+line);
+   wrapperCount++;
+  }else throw Error("Unexpected function language");
+ }
+ if(plCount!==6||wrapperCount!==2)throw Error("Unexpected function counts");
+}
+test("each operational function has exactly its own paired delimiters",()=>{
+  assert.doesNotThrow(()=>validateFunctionBoundaries(sql));
   const d=String.fromCharCode(36);
-  const defs=sql.split("\n").filter(l=>l.startsWith("create function "));
-  assert.equal(defs.length,8);
-  const pl=defs.filter(l=>l.includes("language plpgsql"));
-  assert.equal(pl.length,6);
-  const tags=pl.map(l=>l.slice(l.lastIndexOf(" as ")+4));
-  assert.ok(tags.every(t=>t===d+d||t===d+"finance"+d));
-  const ends=sql.split("\n").filter(l=>l==="end "+d+d+";"||l==="end "+d+"finance"+d+";");
-  assert.equal(ends.length,6);
+  const broken=sql.replace(d+"finance_owner"+d+";",()=>d+"finance_save"+d+";");
+  assert.notEqual(broken,sql);
+  assert.throws(()=>validateFunctionBoundaries(broken),/Mismatched function delimiter/);
+});
+test("candidate sales function retains source, timezone and authorization",()=>{
   const sales=sql.slice(sql.indexOf("create function finance_operational_private.sales("),sql.indexOf("create function finance_operational_private.save_revision("));
   assert.ok(sales.includes("return jsonb_build_object('cents',cents,'count',n,'orders',refs);"));
   assert.ok(sales.includes("from public.orders"));
