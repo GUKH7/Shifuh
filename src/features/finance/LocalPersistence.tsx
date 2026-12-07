@@ -17,10 +17,10 @@ function validSnapshot(x:unknown):x is Snapshot {
 async function context(operational?:OperationalFinance){
   const url=process.env.NEXT_PUBLIC_SUPABASE_URL??"";
   const key=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if(!key||!(operational?process.env.NEXT_PUBLIC_FINANCE_OPERATIONAL==="1":isLocalFinance(url,window.location.hostname,process.env.NEXT_PUBLIC_FINANCE_LOCAL_DEMO)))throw new Error("Persistência desabilitada: somente Supabase local e sinalizador de demonstração explícito.");
+  if(!key||!(operational?process.env.NEXT_PUBLIC_FINANCE_OPERATIONAL==="1":isLocalFinance(url,window.location.hostname,process.env.NEXT_PUBLIC_FINANCE_LOCAL_DEMO)))throw new Error(operational?"Financeiro operacional desabilitado.":"Persistência desabilitada: somente Supabase local e sinalizador de demonstração explícito.");
   const client=createBrowserClient(url,key);
   const {restaurant,membership,user,error}=await getCurrentRestaurant(client);
-  if(error||!user||!restaurant?.id||membership?.role!=="owner"||membership.restaurant_id!==restaurant.id)throw new Error("Proprietário local não autenticado.");
+  if(error||!user||!restaurant?.id||membership?.role!=="owner"||membership.restaurant_id!==restaurant.id)throw new Error("Proprietário não autenticado.");
   if(operational&&String(restaurant.id)!==operational.restaurantId)throw new Error("Restaurante alterado; recarregue.");
   return {client,restaurantId:String(restaurant.id)};
 }

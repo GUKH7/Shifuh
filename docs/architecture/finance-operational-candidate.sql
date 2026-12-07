@@ -172,7 +172,7 @@ begin
 end $;
 revoke all on function finance_operational_private.require_owner(uuid) from public,anon,authenticated;
 -- Read-only aggregate of existing orders. No trigger, update or payment inference.
-create function finance_operational_private.sales(p_restaurant uuid,p_month text) returns jsonb language plpgsql security definer set search_path='' as $
+create function finance_operational_private.sales(p_restaurant uuid,p_month text) returns jsonb language plpgsql stable security definer set search_path='' as $
 declare first_day date; next_day date; cents bigint; n bigint; refs jsonb;
 begin
  perform finance_operational_private.require_owner(p_restaurant);

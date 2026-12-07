@@ -168,11 +168,6 @@ jobs:
           FINANCE_LOCAL_E2E: "1"
         run: node scripts/finance-normalized-homologation.mjs
 
-      - name: Validate operational finance candidate on isolated Supabase
-        env:
-          FINANCE_LOCAL_E2E: "1"
-        run: node scripts/finance-operational-homologation.mjs
-
       - name: Verify concurrent iFood merchant claims against isolated Postgres
         run: IFOOD_MERCHANT_UNIQUENESS_E2E=1 node scripts/ifood-merchant-uniqueness-homologation.mjs
 
@@ -250,11 +245,16 @@ jobs:
       - name: Validate finance mobile journey on isolated local Supabase
         run: NEXT_DIST_DIR=.next-e2e npx playwright test tests/e2e/finance-mobile.spec.ts --project=mobile-chrome --workers=1
 
-      - name: Validate operational finance mobile with real competencies and synthetic orders
-        run: NEXT_DIST_DIR=.next-e2e npx playwright test tests/e2e/finance-operational-mobile.spec.ts --project=mobile-chrome --workers=1
-
       - name: Validate Central de Clientes mobile segments and loyalty
         run: NEXT_DIST_DIR=.next-e2e npx playwright test tests/e2e/customer-hub-mobile.spec.ts --project=mobile-chrome --workers=1
+
+      - name: Validate operational finance candidate on isolated Supabase
+        env:
+          FINANCE_LOCAL_E2E: "1"
+        run: node scripts/finance-operational-homologation.mjs
+
+      - name: Validate operational finance mobile with real competencies and synthetic orders
+        run: NEXT_DIST_DIR=.next-e2e npx playwright test tests/e2e/finance-operational-mobile.spec.ts --project=mobile-chrome --workers=1
 
       - name: Upload E2E diagnostics
         if: failure()
