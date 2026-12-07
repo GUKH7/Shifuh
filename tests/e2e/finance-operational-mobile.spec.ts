@@ -15,10 +15,30 @@ test("Financeiro operacional local: vendas da loja e competência real",async({p
   await expect(page.getByRole("button",{name:"Restaurar exemplo"})).toHaveCount(0);
   await page.getByRole("button",{name:"Contas",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Pedidos e repasses",exact:true})).toBeVisible();
-  await expect(page.getByText("Repasse teste local",{exact:true})).toBeVisible();
+  // The same description also exists in the cash movement history. Scope
+  // this assertion to the unique receivable generated from the seeded order.
+  const receivable=page.locator('article[data-finance-bill^="order-f1000000-0000-4000-8000-000000000002-"]');
+  await expect(receivable).toHaveCount(1);
+  await expect(receivable).toBeVisible();
+  await expect(receivable.getByText("Repasse teste local",{exact:true})).toBeVisible();
+  await expect(receivable).toContainText(/Pendente R\$\s*198,00/);
   await page.getByRole("button",{name:"Resultados",exact:true}).click();
+  await page.getByRole("checkbox",{name:"Confirmei todas as vendas brutas e despesas da competência, sem duplicar taxas ou repasses."}).check();
   await expect(page.getByRole("button",{name:"Fechar competência",exact:true})).toBeDisabled();
+  const revision=page.getByRole("status").filter({hasText:/Revisão \d+/});
+  await expect(revision).toHaveCount(1);
+  const previous=Number((await revision.innerText()).match(/Revisão (\d+)/)?.[1]);
+  expect(previous).toBeGreaterThanOrEqual(4);
   await page.getByRole("button",{name:"Salvar alterações",exact:true}).click();
-  await expect(page.getByText(/Alterações gravadas/)).toBeVisible();
+  await expect(revision).toContainText("Alterações gravadas.");
+  await expect(revision).toContainText("Revisão "+(previous+1)+" ·");
+  await page.reload();
+  await expect(page.getByRole("heading",{name:"Planejamento mensal"})).toBeVisible();
+  await expect(revision).toContainText("Revisão "+(previous+1)+" ·");
+  await expect(sales).toBeDisabled();
+  expect(Number(await sales.inputValue())).toBeGreaterThan(0);
+  await page.getByRole("button",{name:"Contas",exact:true}).click();
+  await expect(receivable).toBeVisible();
+  await expect(receivable).toContainText(/Pendente R\$\s*198,00/);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width+2);
 });
