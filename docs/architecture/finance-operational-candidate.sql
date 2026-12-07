@@ -158,6 +158,13 @@ create policy owner_read on finance_operational_private.assumptions for select t
 alter table finance_operational_private.closings enable row level security;
 revoke all on finance_operational_private.closings from public,anon,authenticated;
 create policy owner_read on finance_operational_private.closings for select to authenticated using (exists (select 1 from public.restaurant_members m where m.restaurant_id=closings.restaurant_id and m.user_id=(select auth.uid()) and m.role='owner'));
+create function finance_operational_private.prevent_start_change() returns trigger language plpgsql security invoker set search_path='' as $
+begin
+ if new.start_month is distinct from old.start_month and exists(select 1 from finance_operational_private.revisions r where r.restaurant_id=old.restaurant_id) then raise exception 'finance start month immutable'; end if;
+ return new;
+end $;
+revoke all on function finance_operational_private.prevent_start_change() from public,anon,authenticated;
+create trigger finance_start_immutable before update on finance_operational_private.activation for each row execute function finance_operational_private.prevent_start_change();
 create function finance_operational_private.require_owner(p_restaurant uuid) returns void language plpgsql security definer set search_path='' as $$
 begin
  if auth.uid() is null or not exists(select 1 from public.restaurant_members m where m.restaurant_id=p_restaurant and m.user_id=auth.uid() and m.role='owner') then raise exception 'finance owner required' using errcode='42501'; end if;

@@ -23,12 +23,27 @@ sql(["-c","insert into finance_operational_private.activation(restaurant_id,enab
 assert.ok((await context(foreign)).error);
 assert.ok((await client.schema("finance_operational_private").from("activation").select("*")).error);
 let loaded=await context();assert.equal(loaded.error,null,JSON.stringify(loaded.error));
-const config=loaded.data,months=realMonths(config.startMonth,config.today),month=config.today.slice(0,7),prior=months[0];
-assert.equal(config.saved,null);assert.equal(config.sales[prior].cents,0);
-const source=config.sales[month].orders;
-assert.ok(config.sales[month].cents>=3980,"Expected seeded completed orders");
-assert.ok(source.length>=1);
-const row=source[0];
+const baseline=loaded.data,months=realMonths(baseline.startMonth,baseline.today),month=baseline.today.slice(0,7),prior=months[0];
+assert.equal(baseline.saved,null);
+const priorId="f1000000-0000-4000-8000-000000000001",currentId="f1000000-0000-4000-8000-000000000002",foreignId="f1000000-0000-4000-8000-000000000003";
+const fixtures=[
+ [priorId,own,"done",false,123.45,"((date_trunc('month',now() at time zone 'America/Sao_Paulo')-interval '30 minutes') at time zone 'America/Sao_Paulo')"],
+ [currentId,own,"done",false,200,"now()"],
+ [foreignId,foreign,"done",false,999,"now()"],
+ ["f1000000-0000-4000-8000-000000000004",own,"pending",false,999,"now()"],
+ ["f1000000-0000-4000-8000-000000000005",own,"canceled",false,999,"now()"],
+ ["f1000000-0000-4000-8000-000000000006",own,"done",true,999,"now()"]
+];
+sql(["-c","insert into public.orders(id,restaurant_id,customer_name,customer_phone,subtotal,delivery_fee,discount,total,status,payment_method,created_at,is_test) values "+fixtures.map(([id,restaurant,status,isTest,total,date])=>"('"+id+"','"+restaurant+"','Finance fixture','11900000000',"+total+",0,0,"+total+",'"+status+"','pix',"+date+","+isTest+")").join(",")+";"]);
+loaded=await context();assert.equal(loaded.error,null,JSON.stringify(loaded.error));
+const config=loaded.data;
+assert.equal(config.today,baseline.today,"Fixture crossed the São Paulo midnight; retry on fresh local stack");
+assert.equal(config.sales[prior].cents,baseline.sales[prior].cents+12345);
+assert.equal(config.sales[prior].count,baseline.sales[prior].count+1);
+assert.equal(config.sales[month].cents,baseline.sales[month].cents+20000);
+assert.equal(config.sales[month].count,baseline.sales[month].count+1);
+const row=config.sales[month].orders.find(o=>o.id===currentId);
+assert.ok(row);assert.equal(row.gross,20000);assert.ok(!config.sales[month].orders.some(o=>o.id===foreignId));
 let ledger={accounts:[{id:"cash",name:"Caixa",kind:"cash",openingCents:0}],categories:[{id:"sales",name:"Vendas",kind:"income"},{id:"fees",name:"Taxas",kind:"expense"},{id:"supplies",name:"Insumos",kind:"expense"}],movements:[]},plan={rules:[],bills:[]},orders=[],closings=[],assumptions={};
 const payload=()=>({version:1,ledger,plan:{...plan,bills:normalizeBills(months.flatMap(m=>monthlyBills(plan,m,months)))},orders,closings,assumptions});
 const ok=async(expected)=>{const r=await save(expected,payload());assert.equal(r.error,null,JSON.stringify(r.error));assert.equal(r.data,expected+1);};
@@ -39,19 +54,25 @@ plan=addRule(plan,{id:"order-"+order.id,description:"Repasse teste local",kind:"
 plan=saveBill(plan,{...monthlyBills(plan,month,months).find(b=>b.ruleId==="order-"+order.id),locked:true});
 plan=addRule(plan,{id:"fee-"+order.id,description:"Taxa teste local",kind:"expense",nature:"variable",categoryId:"fees",estimate:100,firstMonth:month,dueDay:15,recurring:false},months);
 plan=saveBill(plan,{...monthlyBills(plan,month,months).find(b=>b.ruleId==="fee-"+order.id),actual:100,paid:100,settled:true,locked:true});
-const forged=structuredClone(payload());forged.orders[0].id="00000000-0000-4000-8000-000000000001";
+const forged=structuredClone(payload());forged.orders[0].id=foreignId;
 assert.ok((await save(1,forged)).error);
+const forgedAmount=structuredClone(payload());forgedAmount.orders[0].gross+=100;forgedAmount.orders[0].net+=100;
+assert.ok((await save(1,forgedAmount)).error);
 await ok(1);
 const bill=monthlyBills(plan,month,months).find(b=>b.ruleId==="order-"+order.id);
 const partial=partialSettlement(bill,100,"operational-payment","cash",config.today);
 ledger=addMovement(ledger,partial.movement,months[0]+"-01",config.today);plan=saveBill(plan,partial.bill);
 await ok(2);
-const a={budgetRevenue:0,salesToDate:0,elapsedDays:26,operatingDays:26,targetMargin:20,ticketCents:0};
+const a={budgetRevenue:0,salesToDate:config.sales[prior].cents,elapsedDays:26,operatingDays:26,targetMargin:20,ticketCents:0};
+assumptions[prior]={...a,salesToDate:a.salesToDate-1};closings=[monthlyClosing(prior,monthlyBills(plan,prior,months),orders,assumptions[prior],true)];
+assert.ok((await save(3,payload())).error,"Stale source revenue accepted");
 assumptions[prior]=a;closings=[monthlyClosing(prior,monthlyBills(plan,prior,months),orders,a,true)];
 await ok(3);
 const wrong=structuredClone(payload());wrong.closings[0].result=1;assert.ok((await save(4,wrong)).error);
 const future=structuredClone(payload());future.assumptions[month]={...a,salesToDate:config.sales[month].cents};future.closings.push(monthlyClosing(month,monthlyBills(plan,month,months),orders,future.assumptions[month],true));assert.ok((await save(4,future)).error);
-loaded=await context();assert.equal(loaded.error,null);assert.equal(loaded.data.saved.revision,4);assert.equal(loaded.data.saved.payload.ledger.movements.length,1);assert.equal(loaded.data.saved.payload.closings[0].revenue,0);
+loaded=await context();assert.equal(loaded.error,null);assert.equal(loaded.data.saved.revision,4);assert.equal(loaded.data.saved.payload.ledger.movements.length,1);assert.equal(loaded.data.saved.payload.closings[0].revenue,a.salesToDate);
+sql(["-c","update public.orders set total=total+1,subtotal=subtotal+1 where id=\'"+priorId+"\';"]);
+loaded=await context();assert.equal(loaded.data.saved.payload.closings[0].revenue,a.salesToDate);assert.equal(loaded.data.sales[prior].cents,a.salesToDate+100);
 assert.ok((await save(3,payload())).error);
 await client.auth.signOut();assert.ok((await context()).error);
 sql(["-c","update finance_operational_private.activation set enabled=false where restaurant_id='"+own+"';"]);

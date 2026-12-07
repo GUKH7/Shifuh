@@ -38,7 +38,7 @@ export default function FinanceEntry(){
           sales[month]={...total,orders};
         }
         const saved=d.saved;
-        if(saved!==null&&(!validSnapshot(saved.payload)||!Number.isSafeInteger(saved.revision)||saved.revision<1))throw Error("Revisão inválida.");
+        if(saved!==null&&(!saved||!validSnapshot(saved.payload)||!Number.isSafeInteger(saved.revision)||saved.revision<1))throw Error("Revisão inválida.");
         if(active)setState({mode:"operational",config:{restaurantId:id,start:months[0]+"-01",end:lastDay(months[months.length-1]),today:d.today,months,sales,revision:saved?.revision??0,snapshot:saved?.payload??null}});
       }catch{if(active)setState({mode:"disabled"});}
     }

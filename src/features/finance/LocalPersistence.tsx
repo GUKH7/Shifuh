@@ -43,7 +43,7 @@ export default function LocalPersistence({state,onLoad,operational}:{state:Snaps
         const next=revision+1;
         const payload={...state,plan:{...state.plan,bills:normalizeBills((operational?.months??MONTHS).flatMap(month=>monthlyBills(state.plan,month,operational?.months??MONTHS)))}};
         const {data,error}=await client.rpc(operational?"finance_operational_save":"finance_local_save_normalized",{p_restaurant:restaurantId,p_expected:revision,p_payload:payload});
-        if(error)throw new Error("Não foi possível gravar. Se houver conflito, carregue a revisão existente antes de tentar novamente.");
+        if(error)throw new Error(operational?"Gravação rejeitada. Confira os lançamentos, a competência e os pedidos; atualize os dados se houver conflito.":"Não foi possível gravar. Se houver conflito, carregue a revisão existente antes de tentar novamente.");
         if(data!==next)throw new Error("Resposta de revisão inválida; recarregue antes de continuar.");
         setRevision(next);setNotice(operational?"Alterações gravadas.":"Revisão local gravada.");
       }

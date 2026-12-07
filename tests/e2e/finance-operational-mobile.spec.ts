@@ -15,7 +15,7 @@ test("Financeiro operacional local: vendas da loja e competência real",async({p
   await expect(page.getByRole("button",{name:"Restaurar exemplo"})).toHaveCount(0);
   await page.getByRole("button",{name:"Contas",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Pedidos e repasses",exact:true})).toBeVisible();
-  await expect(page.getByText(/Repasse teste local/)).toBeVisible();
+  await expect(page.getByText("Repasse teste local",{exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Resultados",exact:true}).click();
   await expect(page.getByRole("button",{name:"Fechar competência",exact:true})).toBeDisabled();
   await page.getByRole("button",{name:"Salvar alterações",exact:true}).click();
