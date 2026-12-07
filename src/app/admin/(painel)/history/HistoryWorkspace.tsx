@@ -26,6 +26,7 @@ import { useToast } from "@/components/ui/toast-provider";
 import { OrderStatusBadge } from "@/components/ui/order-status-badge";
 import { AdminEmptyState, AdminErrorState } from "@/components/ui/admin-page-states";
 import { getOrderStatusLabel } from "@/lib/order-status";
+import { completedSalesValue, summarizeSales } from "@/features/management-intelligence/metrics";
 import {
   AdminButton,
   AdminInput,
@@ -36,6 +37,8 @@ import {
   SortableTableHeader,
   type SortDirection,
 } from "@/components/ui/admin-primitives";
+
+import { readReportRows } from "@/features/management-intelligence/report-pagination";
 
 type HistoryOrderItem = {
   product_name?: string | null;
@@ -61,6 +64,7 @@ type HistoryOrder = {
   discount: number;
   status: "pending" | "preparing" | "delivering" | "done" | "canceled";
   payment_method: string;
+  is_test?: boolean | null;
   display_number?: number | null;
   created_at: string;
   order_items?: HistoryOrderItem[] | null;
@@ -313,6 +317,8 @@ export function HistoryWorkspace() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const [orders, setOrders] = useState<HistoryOrder[]>([]);
+  const [loadedKey, setLoadedKey] = useState("");
+  const [reload, setReload] = useState(0);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [period, setPeriod] = useState<PeriodKey>("30d");
@@ -325,8 +331,14 @@ export function HistoryWorkspace() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [expandedDateKeys, setExpandedDateKeys] = useState<Set<string>>(() => new Set());
 
+  const reportKey = JSON.stringify([period, customStartDate, customEndDate, reload]);
+
   useEffect(() => {
+    let mounted = true;
     const fetchHistory = async () => {
+      setLoading(true);
+      setErrorMsg("");
+      setOrders([]);
       try {
         const { restaurant, user } = await getCurrentRestaurant(supabase);
         if (!user) {
@@ -338,30 +350,40 @@ export function HistoryWorkspace() {
           return;
         }
 
-        const { data, error } = await supabase
-          .from("orders")
-          .select(
-            "id, customer_name, customer_phone, total, subtotal, delivery_fee, discount, status, payment_method, display_number, created_at, order_items (*)",
-          )
-          .eq("restaurant_id", restaurant.id)
-          .order("created_at", { ascending: false });
-
-        if (error) {
-          setErrorMsg(error.message);
-          return;
-        }
-
-        setOrders((data || []) as HistoryOrder[]);
+        if (!mounted) return;
+        const now = new Date();
+        const lower = new Date(now);
+        lower.setHours(0,0,0,0);
+        if (period === "7d") lower.setDate(lower.getDate()-6);
+        if (period === "30d") lower.setDate(lower.getDate()-29);
+        if (period === "year") lower.setMonth(0,1);
+        const hasCustom = period === "custom" && !!customStartDate && !!customEndDate;
+        if (period === "custom" && !hasCustom) throw new Error("Informe as duas datas do período personalizado.");
+        if (hasCustom && customStartDate > customEndDate) throw new Error("A data inicial deve ser anterior à data final.");
+        const start = hasCustom ? new Date(customStartDate + "T00:00:00") : period === "all" || period === "custom" ? null : lower;
+        const end = hasCustom ? new Date(customEndDate + "T23:59:59.999") : now;
+        const upper = new Date(Math.min(now.getTime(), end.getTime()));
+        const rows = await readReportRows<HistoryOrder>(async ({ after, limit, count }) => {
+          let query = supabase.from("orders")
+            .select("id, customer_name, customer_phone, total, subtotal, delivery_fee, discount, status, payment_method, is_test, display_number, created_at, order_items (*)", count ? { count: "exact" } : {})
+            .eq("restaurant_id", restaurant.id).eq("is_test", false)
+            .lte("created_at", upper.toISOString()).order("id", { ascending: true }).limit(limit);
+          if (start) query = query.gte("created_at", start.toISOString());
+          if (after) query = query.gt("id", after);
+          const { data, error, count: total } = await query;
+          return { data: data as HistoryOrder[] | null, error, count: total };
+        }, { isCanceled: () => !mounted });
+        if (mounted) setOrders(rows);
       } catch (error) {
-        console.error(error);
-        setErrorMsg("Erro ao carregar o histórico.");
+        if (mounted) { setErrorMsg(error instanceof Error ? error.message : "Erro ao carregar o histórico."); setFiltersOpen(true); }
       } finally {
-        setLoading(false);
+        if (mounted) { setLoading(false); setLoadedKey(reportKey); }
       }
     };
 
     void fetchHistory();
-  }, [router, supabase]);
+    return () => { mounted = false; };
+  }, [router, supabase, period, customStartDate, customEndDate, reportKey]);
 
   const paymentOptions = useMemo(
     () =>
@@ -441,6 +463,11 @@ export function HistoryWorkspace() {
 
   const groupedOrders = useMemo(() => {
     const groups = new Map<string, HistoryGroup>();
+    const totals = new Map<string, number>();
+    visibleOrders.forEach(order => {
+      const key = formatDate(order.created_at);
+      totals.set(key, (totals.get(key) ?? 0) + completedSalesValue(order));
+    });
 
     paginatedOrders.forEach((order) => {
       const key = formatDate(order.created_at);
@@ -448,7 +475,6 @@ export function HistoryWorkspace() {
 
       if (current) {
         current.orders.push(order);
-        current.total += Number(order.status === "canceled" ? 0 : order.total || 0);
         return;
       }
 
@@ -456,12 +482,12 @@ export function HistoryWorkspace() {
         key,
         label: getDayLabel(order.created_at),
         orders: [order],
-        total: Number(order.status === "canceled" ? 0 : order.total || 0),
+        total: totals.get(key) ?? 0,
       });
     });
 
     return Array.from(groups.values());
-  }, [paginatedOrders]);
+  }, [paginatedOrders, visibleOrders]);
 
   const latestGroupKey = useMemo(() => {
     let latestKey: string | null = null;
@@ -498,15 +524,8 @@ export function HistoryWorkspace() {
   ]);
 
   const summary = useMemo(() => {
-    const validOrders = visibleOrders.filter((order) => order.status !== "canceled");
-    const value = validOrders.reduce((sum, order) => sum + Number(order.total || 0), 0);
-
-    return {
-      count: visibleOrders.length,
-      value,
-      average: validOrders.length ? value / validOrders.length : 0,
-      canceled: visibleOrders.filter((order) => order.status === "canceled").length,
-    };
+    const metrics = summarizeSales(visibleOrders);
+    return { count: metrics.count, value: metrics.revenue, average: metrics.ticket, canceled: metrics.canceled, open: metrics.open, openValue: metrics.openValue };
   }, [visibleOrders]);
 
   const activeFiltersCount = [
@@ -577,11 +596,7 @@ export function HistoryWorkspace() {
     }
   };
 
-  if (loading) return <HistoryWorkspaceSkeleton />;
-
-  if (errorMsg) {
-    return <AdminErrorState description={errorMsg} />;
-  }
+  if (loading || loadedKey !== reportKey) return <HistoryWorkspaceSkeleton />;
 
   return (
     <AdminPageShell className="space-y-4 pb-12">
@@ -594,7 +609,7 @@ export function HistoryWorkspace() {
             variant="filter"
             onClick={() => exportExcel(visibleOrders)}
             aria-label="Exportar histórico"
-            disabled={!visibleOrders.length}
+            disabled={!!errorMsg || !visibleOrders.length}
             className="h-11 w-full px-4 sm:w-auto"
           >
             <Download size={17} />
@@ -722,10 +737,12 @@ export function HistoryWorkspace() {
           </div>
         )}
 
+        {errorMsg ? <AdminErrorState description={errorMsg} onRetry={() => setReload(value => value + 1)} /> : <>
+        <p className="text-xs text-gray-600">Totais de vendas consideram somente pedidos concluídos; não representam recebimentos. Em andamento: {summary.open} · {formatMoney(summary.openValue)}.</p>
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           {[
             { label: "Pedidos", value: String(summary.count), icon: <ClipboardList key="orders" size={18} />, tone: "bg-orange-50 text-[var(--brand)]" },
-            { label: "Vendas", value: formatMoney(summary.value), icon: <WalletCards key="sales" size={18} />, tone: "bg-emerald-50 text-emerald-600" },
+            { label: "Vendas concluídas", value: formatMoney(summary.value), icon: <WalletCards key="sales" size={18} />, tone: "bg-emerald-50 text-emerald-600" },
             { label: "Ticket médio", value: formatMoney(summary.average), icon: <ReceiptText key="ticket" size={18} />, tone: "bg-blue-50 text-blue-600" },
             { label: "Cancelados", value: String(summary.canceled), icon: <CircleX key="canceled" size={18} />, tone: "bg-red-50 text-red-600" },
           ].map((metric) => (
@@ -937,6 +954,7 @@ export function HistoryWorkspace() {
             </div>
           )}
         </div>
+        </>}
       </section>
     </AdminPageShell>
   );
