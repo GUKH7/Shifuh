@@ -5,17 +5,25 @@ import { createClient } from "@supabase/supabase-js";
 const api=process.env.NEXT_PUBLIC_SUPABASE_URL;
 if(process.env.FINANCE_LOCAL_E2E!=="1"||!["http://127.0.0.1:54321","http://localhost:54321"].includes(api))throw Error("Operational finance local only");
 function sql(args){const p=spawnSync("psql",["-X","-v","ON_ERROR_STOP=1","postgresql://postgres:postgres@127.0.0.1:54322/postgres",...args],{stdio:"inherit"});if(p.error||p.status!==0)throw Error("Local SQL failed");}
-// Fail fast on real PostgreSQL syntax before the longer browser regressions.
+// Supabase installs the schema through migrations when the local stack is reset.
 const mode=process.argv[2];
 if(mode!=="--validate-installed"){
-  if(mode!==undefined&&mode!=="--install-schema")throw Error("Unknown local finance validation mode");
-  sql(["-f","docs/architecture/finance-operational-candidate.sql"]);
-  if(mode==="--install-schema"){
+  if(mode!==undefined&&mode!=="--check-installed")throw Error("Unknown local finance validation mode");
+  sql(["-c",`do $$
+  begin
+    if to_regclass('finance_operational_private.activation') is null
+      or to_regprocedure('public.finance_operational_context(uuid)') is null
+      or to_regprocedure('public.finance_operational_save(uuid,integer,jsonb)') is null then
+      raise exception 'Operational finance migration is missing from the local database';
+    end if;
+  end;
+  $$;`]);
+  if(mode==="--check-installed"){
     console.log("FINANCE_OPERATIONAL_SCHEMA_OK");
     process.exit(0);
   }
 }
-// --validate-installed is used only after the install step on the same disposable
+// --validate-installed is used after the schema check on the same disposable
 // stack. The complete authenticated journey below must still run and pass.
 const require=createRequire(import.meta.url);
 const {realMonths}=require("../src/features/finance/operational-period.ts");
