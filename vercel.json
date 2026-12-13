@@ -27,7 +27,8 @@
       "feat/consumer-experience-v2-1": false,
       "feat/management-intelligence-v1-20261205": false,
       "feat/finance-v1-20261205": false,
-      "feat/finance-operational-migration-20261208": false
+      "feat/finance-operational-migration-20261208": false,
+      "fix/ifood-storage-optimization": false
     }
   }
 }

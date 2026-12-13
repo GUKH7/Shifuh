@@ -105,29 +105,6 @@ export function calculateNextEventRetry(retryCount: number, now = Date.now()) {
   return new Date(now + delayMinutes * 60_000).toISOString();
 }
 
-async function updateLatestSyncMetrics(
-  restaurantId: string,
-  attempts: number,
-  durationMs: number,
-  signal?: AbortSignal,
-) {
-  const admin = createAdminClient() as any;
-  const { data } = await withIfoodSqlSignal(admin
-    .from("ifood_sync_runs")
-    .select("id")
-    .eq("restaurant_id", restaurantId)
-    .eq("sync_type", "orders_polling")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle(), signal);
-
-  if (!data?.id) return;
-  await withIfoodSqlSignal(admin
-    .from("ifood_sync_runs")
-    .update({ attempts, duration_ms: durationMs })
-    .eq("id", data.id), signal);
-}
-
 // Distributed ACK ownership is separate from order/event processing ownership.
 // Never send unclaimed ACKs from another instance when replay is enabled.
 // ACK delivery is at-least-once if the remote endpoint accepts a request and
@@ -326,7 +303,6 @@ async function schedulePendingEventRetries(restaurantId: string, merchantId: str
 async function runWithRetries(params: ResilientSyncParams): Promise<IfoodSyncResult> {
   params.signal?.throwIfAborted();
   const maxAttempts = Math.max(1, params.maxAttempts || DEFAULT_MAX_ATTEMPTS);
-  const startedAt = Date.now();
   let lastError: unknown;
   // Replay is optional until the additive database migration is verified.
   // Keep polling operational when the feature flag is off.
@@ -347,7 +323,7 @@ async function runWithRetries(params: ResilientSyncParams): Promise<IfoodSyncRes
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     params.signal?.throwIfAborted();
     try {
-      const result = await syncIfoodOrdersForRestaurant(params);
+      const result = await syncIfoodOrdersForRestaurant({ ...params, attempt });
       const pendingAcknowledgementsRecovered = await recoverPendingAcknowledgements(
         params.restaurantId,
         params.merchantId,
@@ -360,7 +336,6 @@ async function runWithRetries(params: ResilientSyncParams): Promise<IfoodSyncRes
         result.failedEventIds,
         params.signal,
       );
-      await updateLatestSyncMetrics(params.restaurantId, attempt, Date.now() - startedAt, params.signal);
 
       return {
         ...result,
@@ -374,10 +349,8 @@ async function runWithRetries(params: ResilientSyncParams): Promise<IfoodSyncRes
     } catch (error) {
       lastError = error;
       if (params.signal?.aborted) throw error;
-      const message = error instanceof Error ? error.message : "Falha desconhecida na sincronização.";
       // If polling/details/ACK failed before recording an event-specific
       // failure, do not charge unrelated stored events a retry attempt.
-      if (!params.signal?.aborted) await updateLatestSyncMetrics(params.restaurantId, attempt, Date.now() - startedAt, params.signal);
 
       if (!isTransientIfoodSyncError(error) || attempt >= maxAttempts ||
           (error instanceof IfoodApiError && error.retryAfterMs !== null &&

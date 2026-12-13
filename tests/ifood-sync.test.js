@@ -67,6 +67,8 @@ class QueryBuilder {
 
   single() {
     if (this.table === "ifood_sync_runs") {
+      this.state.syncRunInserts?.push(this.payload);
+      if (this.state.failLogStart) return Promise.resolve({ data: null, error: { message: "log unavailable" } });
       return Promise.resolve({ data: { id: "sync-run-1" }, error: null });
     }
 
@@ -125,6 +127,12 @@ class QueryBuilder {
       this.state.insertedItems.push(...this.payload);
     }
 
+    if (this.table === "ifood_sync_runs" && this.operation === "insert") {
+      this.state.syncRunInserts?.push(this.payload);
+    }
+    if (this.table === "ifood_integrations" && this.operation === "update") {
+      this.state.heartbeatUpdates?.push({ payload: this.payload, filters: this.filters });
+    }
     if (this.table === "ifood_sync_runs" && this.operation === "update") {
       this.state.syncRunUpdates.push(this.payload);
     }
@@ -439,4 +447,56 @@ test("lote com merchant divergente não persiste eventos nem envia ACK", async (
   assert.equal(ackCalls, 0);
   assert.deepEqual(state.insertedEvents, []);
   assert.deepEqual(state.insertedOrders, []);
+});
+
+test("1,000 empty polls preserve heartbeat without inserting or updating sync logs", async () => {
+  const state = { existingEvents: [], insertedEvents: [], eventUpdates: [],
+    insertedOrders: [], insertedItems: [], syncRunUpdates: [], syncRunInserts: [], heartbeatUpdates: [] };
+  const { syncIfoodOrdersForRestaurant } = loadOrderSync(state, {
+    pollIfoodOrderEvents: async () => [],
+    acknowledgeIfoodOrderEvents: async () => assert.fail("empty poll cannot ACK"),
+  });
+  for (let i = 0; i < 1000; i += 1) {
+    const restaurantId = i % 2 ? "restaurant-1" : "restaurant-2";
+    const result = await syncIfoodOrdersForRestaurant({ restaurantId, merchantId: "merchant-" + restaurantId, source: "cron" });
+    assert.equal(result.eventsReceived, 0);
+    assert.equal(result.eventsAcknowledged, 0);
+    assert.equal(state.heartbeatUpdates.at(-1).filters.restaurant_id, restaurantId);
+  }
+  assert.equal(state.syncRunInserts.length, 0);
+  assert.equal(state.syncRunUpdates.length, 0);
+  assert.equal(state.heartbeatUpdates.length, 1000);
+});
+
+test("poll failure before receiving events is logged with the correct attempt", async () => {
+  const state = { syncRunInserts: [], syncRunUpdates: [], heartbeatUpdates: [] };
+  const failure = new Error("upstream failure");
+  const { syncIfoodOrdersForRestaurant } = loadOrderSync(state, {
+    pollIfoodOrderEvents: async () => { throw failure; },
+  });
+  await assert.rejects(syncIfoodOrdersForRestaurant({ restaurantId: "restaurant-1", merchantId: "merchant-1", source: "cron", attempt: 2 }), error => error === failure);
+  assert.equal(state.syncRunInserts.length, 1);
+  assert.equal(state.syncRunInserts[0].status, "error");
+  assert.equal(state.syncRunInserts[0].restaurant_id, "restaurant-1");
+  assert.equal(state.syncRunInserts[0].attempts, 2);
+  assert.equal(state.heartbeatUpdates.length, 0);
+});
+
+test("failed technical log start does not block real event processing", async () => {
+  const state = { existingEvents: [], insertedEvents: [], eventUpdates: [],
+    insertedOrders: [], insertedItems: [], syncRunUpdates: [], syncRunInserts: [], failLogStart: true };
+  const previous = console.warn;
+  console.warn = () => {};
+  try {
+    const { syncIfoodOrdersForRestaurant } = loadOrderSync(state, {
+      pollIfoodOrderEvents: async () => [{ id: "event-1", code: "PLC", orderId: "order-1", merchantId: "merchant-1" }],
+      getIfoodOrderDetails: async () => createIfoodDetails("order-1"),
+      mapIfoodEventCodeToStatus: () => "pending",
+      acknowledgeIfoodOrderEvents: async () => {},
+    });
+    const result = await syncIfoodOrdersForRestaurant({ restaurantId: "restaurant-1", merchantId: "merchant-1", source: "cron" });
+    assert.equal(result.eventsProcessed, 1);
+    assert.equal(state.insertedOrders.length, 1);
+    assert.equal(state.syncRunInserts.at(-1).status, "success");
+  } finally { console.warn = previous; }
 });
