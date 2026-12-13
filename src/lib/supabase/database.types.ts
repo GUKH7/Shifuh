@@ -588,6 +588,8 @@ export interface Database {
           events_received: number;
           events_processed: number;
           events_acknowledged: number;
+          attempts: number;
+          duration_ms: number | null;
           summary: string | null;
           payload: Json | null;
           created_at: string;
@@ -601,6 +603,8 @@ export interface Database {
           events_received?: number;
           events_processed?: number;
           events_acknowledged?: number;
+          attempts?: number;
+          duration_ms?: number | null;
           summary?: string | null;
           payload?: Json | null;
           created_at?: string;
@@ -614,6 +618,8 @@ export interface Database {
           events_received?: number;
           events_processed?: number;
           events_acknowledged?: number;
+          attempts?: number;
+          duration_ms?: number | null;
           summary?: string | null;
           payload?: Json | null;
           created_at?: string;

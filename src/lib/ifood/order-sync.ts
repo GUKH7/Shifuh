@@ -27,6 +27,7 @@ type SyncIfoodOrdersParams = {
   merchantId: string;
   source: "manual" | "cron";
   signal?: AbortSignal;
+  attempt?: number;
 };
 
 type LocalOrderStatus = "pending" | "preparing" | "delivering" | "done" | "canceled";
@@ -520,30 +521,56 @@ export async function syncIfoodOrdersForRestaurant({
   merchantId,
   source,
   signal,
+  attempt = 1,
 }: SyncIfoodOrdersParams) {
   signal?.throwIfAborted();
   const admin = createAdminClient();
-  const { data: syncRun, error: syncRunError } = await withIfoodSqlSignal(admin
-    .from("ifood_sync_runs")
-    .insert({
-      restaurant_id: restaurantId,
-      sync_type: "orders_polling",
-      status: "running",
-      payload: {
-        merchantId,
-        source,
-      },
-    })
-    .select("id")
-    .single(), signal);
+  const startedAt = Date.now();
+  let syncRunId: string | undefined;
 
-  if (syncRunError || !syncRun) {
-    throw new Error("Não foi possível iniciar o log de sincronização do iFood.");
+  // Routine polling must not grow the technical audit table or make order
+  // delivery depend on that table. Operational event/ACK writes remain strict.
+  async function writeSyncLog(
+    fields: Omit<import("@/lib/supabase/database.types").Database["public"]["Tables"]["ifood_sync_runs"]["Insert"], "restaurant_id" | "sync_type">,
+  ) {
+    if (signal?.aborted) return;
+    try {
+      const query = syncRunId
+        ? admin.from("ifood_sync_runs").update(fields).eq("id", syncRunId).eq("restaurant_id", restaurantId)
+        : admin.from("ifood_sync_runs").insert({
+            restaurant_id: restaurantId, sync_type: "orders_polling", ...fields,
+          });
+      const { error } = await withIfoodSqlSignal(query, signal);
+      if (error) console.warn("Falha ao registrar diagnóstico de sincronização iFood.");
+    } catch {
+      console.warn("Falha ao registrar diagnóstico de sincronização iFood.");
+    }
   }
 
   try {
     const polledEvents = await pollIfoodOrderEvents(merchantId, signal);
     signal?.throwIfAborted();
+    if (polledEvents.length > 0) {
+      // Keep an in-flight diagnostic only for nonempty batches.
+      try {
+        const { data, error } = await withIfoodSqlSignal(admin
+          .from("ifood_sync_runs")
+          .insert({
+            restaurant_id: restaurantId,
+            sync_type: "orders_polling",
+            status: "running",
+            attempts: attempt,
+            payload: { merchantId, source },
+          })
+          .select("id")
+          .single(), signal);
+        if (!error && data) syncRunId = data.id;
+        else console.warn("Falha ao iniciar diagnóstico de sincronização iFood.");
+      } catch {
+        console.warn("Falha ao iniciar diagnóstico de sincronização iFood.");
+      }
+      signal?.throwIfAborted();
+    }
     if (polledEvents.some(event =>
       typeof event.merchantId !== "string" ||
       event.merchantId.trim().toLowerCase() !== merchantId.trim().toLowerCase()
@@ -706,10 +733,10 @@ export async function syncIfoodOrdersForRestaurant({
         ? `${processedCount} evento(s) processado(s), ${alreadyProcessedEventIds.size} duplicado(s) ja processado(s), ${failedCount} falha(s) pendente(s) e ${acknowledgedCount} ACK enviado(s).`
         : "Nenhum evento novo encontrado no polling do iFood.";
 
-    await withIfoodSqlSignal(admin
-      .from("ifood_sync_runs")
-      .update({
+    if (sortedEvents.length > 0) await writeSyncLog({
         status: failedCount > 0 ? "partial_success" : "success",
+        attempts: attempt,
+        duration_ms: Date.now() - startedAt,
         events_received: sortedEvents.length,
         events_processed: processedCount,
         events_acknowledged: acknowledgedCount,
@@ -722,8 +749,7 @@ export async function syncIfoodOrdersForRestaurant({
           pendingEvents: failedCount,
           ackEventIds,
         },
-      })
-      .eq("id", syncRun.id), signal);
+      });
 
     return {
       eventsReceived: sortedEvents.length,
@@ -736,17 +762,16 @@ export async function syncIfoodOrdersForRestaurant({
       touchedOrders: Array.from(new Set(touchedOrders)),
     };
   } catch (error) {
-    await withIfoodSqlSignal(admin
-      .from("ifood_sync_runs")
-      .update({
+    await writeSyncLog({
         status: "error",
+        attempts: attempt,
+        duration_ms: Date.now() - startedAt,
         summary: error instanceof Error ? error.message : "Falha ao sincronizar pedidos do iFood.",
         payload: {
           merchantId,
           source,
         },
-      })
-      .eq("id", syncRun.id), signal);
+      });
 
     throw error;
   }
