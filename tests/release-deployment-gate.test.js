@@ -140,3 +140,18 @@ test("README records that the #204 merge commit already exists and must not be m
   assert.match(guidance, /2d2c682779c9acb77aac4452d25e3127b0a77229/);
   assert.match(guidance, /sem repetir o merge/);
 });
+
+
+test("Commercial E2E keeps a pinned runner, local reset and strict release gates", () => {
+  const ci = validationWorkflow;
+  assert.match(ci, /commercial-e2e:[\s\S]*?runs-on: ubuntu-24\.04/);
+  assert.match(ci, /Check isolated Supabase ports/);
+  assert.match(ci, /run: supabase start\n/);
+  assert.match(ci, /run: bash scripts\/ci-reset-supabase\.sh/);
+  const reset = fs.readFileSync(path.join(__dirname, "..", "scripts", "ci-reset-supabase.sh"), "utf8");
+  assert.match(reset, /supabase db reset --local/);
+  assert.match(reset, /supabase migration list --local/);
+  assert.doesNotMatch(reset, /--ignore-health-check|--linked|--db-url|supabase db push/);
+  assert.match(ci, /Verify operational finance migration on isolated Supabase \(fail fast\)/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8")).git.deploymentEnabled["fix/ci-supabase-stability"], false);
+});

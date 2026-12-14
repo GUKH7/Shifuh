@@ -28,7 +28,8 @@
       "feat/management-intelligence-v1-20261205": false,
       "feat/finance-v1-20261205": false,
       "feat/finance-operational-migration-20261208": false,
-      "fix/ifood-storage-optimization": false
+      "fix/ifood-storage-optimization": false,
+      "fix/ci-supabase-stability": false
     }
   }
 }

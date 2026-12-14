@@ -103,7 +103,8 @@ jobs:
 
   commercial-e2e:
     name: Commercial E2E
-    runs-on: ubuntu-latest
+    # Keep the full local stack on a stable runner image, not a moving alias.
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
 
     steps:
@@ -132,10 +133,34 @@ jobs:
             supabase init
           fi
 
-      - name: Start isolated Supabase
+      - name: Check isolated Supabase ports
+        shell: bash
         run: |
-          supabase start
-          supabase db reset
+          python3 - <<'PY'
+          import socket
+          for port in (54321, 54322):
+              with socket.socket() as sock:
+                  try:
+                      sock.bind(('0.0.0.0', port))
+                  except OSError as exc:
+                      raise SystemExit(f'Local CI port {port} unavailable: {exc}')
+          PY
+
+      - name: Start isolated Supabase
+        run: supabase start
+
+      - name: Reset isolated Supabase and verify restart
+        shell: bash
+        run: bash scripts/ci-reset-supabase.sh
+
+      - name: Diagnose isolated stack failure
+        if: failure()
+        shell: bash
+        run: |
+          docker ps -a --format '{{.Names}} {{.Status}}' || true
+          ss -ltn || true
+          df -h . || true
+          free -m || true
 
       - name: Export isolated Supabase environment
         shell: bash
