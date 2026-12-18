@@ -57,6 +57,8 @@ test("OAuth v2 isolates legacy rows, two concurrent credential pairs, rotation a
     await assert.rejects(catalog.listIfoodCatalogs("fake-merchant"),/não habilitado/);
     assert.equal(requests.length,3);
     const orders=load("orders",{"@/lib/ifood/catalog":catalog,"@/lib/ifood/capabilities":cap});
+    await assert.rejects(orders.pollIfoodOrderEvents("fake-merchant"),/fora do piloto oficial/);
+    assert.equal(requests.length,3);
     process.env.IFOOD_CUTOVER_PAUSED="true";
     await assert.rejects(orders.pollIfoodOrderEvents("fake-merchant"),/suspensa/);
     assert.equal(requests.length,3);

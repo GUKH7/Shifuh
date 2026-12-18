@@ -367,7 +367,9 @@ export default function OrdersWorkspace() {
       if (!response.ok) throw new Error(result.error || "A integração não aceitou a ação.");
       if (action !== "cancellation_reasons") {
         await fetchOrders(false);
-        showToast({ title: "Pedido atualizado", description: `A ação foi concluída no pedido #${formatDisplayNumber(order)}.`, tone: "success" });
+        showToast(result.pending
+          ? { title: "Aguardando iFood", description: `Solicitação registrada para o pedido #${formatDisplayNumber(order)}. O status será atualizado pelos eventos do iFood.`, tone: "success" }
+          : { title: "Pedido atualizado", description: `A ação foi concluída no pedido #${formatDisplayNumber(order)}.`, tone: "success" });
       }
       return result;
     } catch (error) {

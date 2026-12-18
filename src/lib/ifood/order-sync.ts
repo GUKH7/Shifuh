@@ -698,6 +698,9 @@ export async function syncIfoodOrdersForRestaurant({
             ? eventError.retryAfterMs : null;
           if (typeof cooldown === "number" && Number.isFinite(cooldown) && cooldown > 0) {
             upstreamRetryAfterMs = Math.max(upstreamRetryAfterMs, cooldown);
+            // Official mode stops all further provider calls in this run on a cooldown.
+            // Polled events were durably stored before processing; no ACK of unprocessed events.
+            if (process.env.IFOOD_ORDERS_ONLY === "true") throw eventError;
           }
         } else {
           failedEventIds.push(event.id);
@@ -762,6 +765,7 @@ export async function syncIfoodOrdersForRestaurant({
       touchedOrders: Array.from(new Set(touchedOrders)),
     };
   } catch (error) {
+    if (process.env.IFOOD_ORDERS_ONLY === "true" && signal?.aborted) throw error;
     await writeSyncLog({
         status: "error",
         attempts: attempt,

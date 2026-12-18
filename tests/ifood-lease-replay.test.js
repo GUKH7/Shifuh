@@ -29,7 +29,7 @@ test("replay requires unexpired ownership token to mark event",()=>{
 });
 test("feature is off by default; ACK recovery runs before polling when enabled",()=>{
   assert.match(replay,/IFOOD_PERSISTED_REPLAY_ENABLED === "true"/);
-  assert.match(resilience,/replayStoredIfoodEvents\(params\.restaurantId, params\.merchantId\)/);
+  assert.match(resilience,/replayStoredIfoodEvents\(params\.restaurantId, params\.merchantId, params\.signal\)/);
   assert.match(resilience,/earlyAcknowledgementsRecovered = await recoverPendingAcknowledgements/);
 });
 test("CI checks actual database leases in isolated Supabase",()=>{
