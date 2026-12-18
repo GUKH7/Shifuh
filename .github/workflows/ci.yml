@@ -199,6 +199,8 @@ jobs:
         run: node scripts/finance-operational-homologation.mjs --check-installed
 
       - name: Verify concurrent iFood merchant claims against isolated Postgres
+        env:
+          IFOOD_RELEASE_MIGRATION_E2E: "1"
         run: IFOOD_MERCHANT_UNIQUENESS_E2E=1 node scripts/ifood-merchant-uniqueness-homologation.mjs
 
       - name: Verify iFood event leases against isolated Postgres
@@ -285,6 +287,15 @@ jobs:
 
       - name: Validate operational finance mobile with real competencies and synthetic orders
         run: NEXT_DIST_DIR=.next-e2e npx playwright test tests/e2e/finance-operational-mobile.spec.ts --project=mobile-chrome --workers=1
+
+      - name: Upload isolated iFood migration candidate
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ifood-release-candidate
+          path: ifood-release-candidate/*.sql
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload E2E diagnostics
         if: failure()

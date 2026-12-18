@@ -24,6 +24,7 @@ export async function GET(request: Request) {
   }
 
   if (isIfoodCutoverPaused()) return NextResponse.json({ paused: true }, { status: 503 });
+  if (isIfoodOrdersOnly()) return NextResponse.json({ error: "Use somente o agendador oficial resiliente." }, { status: 409 });
   const startedAt = Date.now();
   const budget = createIfoodCronBudget();
   try {

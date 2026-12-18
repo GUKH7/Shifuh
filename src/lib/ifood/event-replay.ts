@@ -55,7 +55,7 @@ function cooldownMs(error: unknown) {
   if (error && typeof error === "object" && "retryAfterMs" in error) {
     const delay = error.retryAfterMs;
     if (typeof delay === "number" && Number.isFinite(delay) && delay > 0) {
-      return Math.min(MAX_UPSTREAM_DELAY_MS, delay);
+      return process.env.IFOOD_ORDERS_ONLY === "true" ? delay : Math.min(MAX_UPSTREAM_DELAY_MS, delay);
     }
   }
   return 120_000;
@@ -69,6 +69,7 @@ function calculateNextRetry(retryCount: number) {
 export async function replayStoredIfoodEvents(
   restaurantId: string,
   merchantId: string,
+  signal?: AbortSignal,
 ): Promise<IfoodReplaySummary> {
   const admin = createAdminClient() as any;
   const { data, error } = await admin.rpc("claim_ifood_pending_events", {
@@ -86,6 +87,7 @@ export async function replayStoredIfoodEvents(
   };
 
   for (const row of events) {
+    if (process.env.IFOOD_ORDERS_ONLY === "true") signal?.throwIfAborted();
     const ownedUpdate = (payload: Record<string, unknown>) => admin
       .from("ifood_order_events")
       .update(payload)
@@ -99,7 +101,7 @@ export async function replayStoredIfoodEvents(
       .maybeSingle();
 
     try {
-      const saved = await upsertLocalOrderFromIfood(admin, restaurantId, eventFromRow(row));
+      const saved = await upsertLocalOrderFromIfood(admin, restaurantId, eventFromRow(row), process.env.IFOOD_ORDERS_ONLY === "true" ? signal : undefined);
       const { data: marked, error: markError } = await ownedUpdate({
         local_order_id: saved.localOrderId,
         processed_at: new Date().toISOString(),
@@ -158,6 +160,8 @@ export async function replayStoredIfoodEvents(
       if (transient) {
         summary.temporaryFailures += 1;
         summary.maxRetryAfterMs = Math.max(summary.maxRetryAfterMs, delay);
+        // Other claimed rows are left leased until expiry, not sent during cooldown.
+        if (process.env.IFOOD_ORDERS_ONLY === "true") break;
       } else if (deadLettered) {
         summary.deadLetteredEvents += 1;
         Sentry.captureMessage("ifood_event_dead_letter", {
