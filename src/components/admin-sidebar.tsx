@@ -78,7 +78,7 @@ export default function AdminSidebar({
   return (
     <aside
       aria-label="Navegação administrativa"
-      className={`fixed left-0 top-0 z-50 flex h-dvh w-[min(18rem,calc(100vw-2rem))] flex-col overflow-y-auto border-r border-[var(--line)] bg-white shadow-2xl transition-[transform,width] duration-300 lg:h-screen lg:translate-x-0 lg:overflow-visible lg:shadow-none ${
+      className={`fixed left-0 top-0 z-50 flex h-dvh w-[min(18rem,calc(100vw-2rem))] flex-col overflow-hidden border-r border-[var(--line)] bg-white shadow-2xl transition-[transform,width] duration-300 lg:h-screen lg:translate-x-0 lg:overflow-visible lg:shadow-none ${
         isMobileOpen ? "translate-x-0" : "-translate-x-full"
       } ${isCollapsed ? "lg:w-16" : "lg:w-56"}`}
     >
@@ -131,94 +131,96 @@ export default function AdminSidebar({
         </button>
       </div>
 
-      <div className="px-3 py-3 sm:py-4 lg:px-3">
-        <nav className="space-y-1">
-          {MENU_ITEMS.map((item) => {
-            const isActive =
-              item.href === "/admin"
-                ? pathname === "/admin"
-                : pathname === item.href || pathname.startsWith(`${item.href}/`);
+      <div data-testid="admin-sidebar-scroll" className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain [scrollbar-width:thin]">
+        <div className="shrink-0 px-3 py-3 sm:py-4 lg:px-3">
+          <nav className="space-y-1">
+            {MENU_ITEMS.map((item) => {
+              const isActive =
+                item.href === "/admin"
+                  ? pathname === "/admin"
+                  : pathname === item.href || pathname.startsWith(`${item.href}/`);
 
-            return (
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={closeMobileSidebar}
+                  title={isCollapsed ? item.name : undefined}
+                  className={`group flex items-center gap-3 rounded-2xl px-4 py-2.5 text-sm font-semibold transition-all ${desktopItemLayout} ${
+                    isActive
+                      ? "bg-[var(--brand-soft)] text-[var(--brand)]"
+                      : "text-gray-600 hover:bg-[#faf5ef] hover:text-gray-950"
+                  }`}
+                >
+                  <item.icon
+                    size={19}
+                    className={`shrink-0 transition-colors ${
+                      isActive ? "text-[var(--brand)]" : "text-gray-400 group-hover:text-gray-950"
+                    }`}
+                  />
+                  <span className={desktopLabelVisibility}>{item.name}</span>
+                </Link>
+              );
+            })}
+
+            {canAccessPlatform && (
               <Link
-                key={item.href}
-                href={item.href}
+                href="/admin/platform"
                 onClick={closeMobileSidebar}
-                title={isCollapsed ? item.name : undefined}
+                title={isCollapsed ? "Admin da plataforma" : undefined}
                 className={`group flex items-center gap-3 rounded-2xl px-4 py-2.5 text-sm font-semibold transition-all ${desktopItemLayout} ${
-                  isActive
+                  pathname.startsWith("/admin/platform")
                     ? "bg-[var(--brand-soft)] text-[var(--brand)]"
                     : "text-gray-600 hover:bg-[#faf5ef] hover:text-gray-950"
                 }`}
               >
-                <item.icon
+                <Store
                   size={19}
                   className={`shrink-0 transition-colors ${
-                    isActive ? "text-[var(--brand)]" : "text-gray-400 group-hover:text-gray-950"
+                    pathname.startsWith("/admin/platform")
+                      ? "text-[var(--brand)]"
+                      : "text-gray-400 group-hover:text-gray-950"
                   }`}
                 />
-                <span className={desktopLabelVisibility}>{item.name}</span>
+                <span className={desktopLabelVisibility}>Admin da plataforma</span>
               </Link>
-            );
-          })}
+            )}
+          </nav>
+        </div>
 
-          {canAccessPlatform && (
+        <div className="mt-auto shrink-0 border-t border-[var(--line)] p-3">
+          {storeSlug ? (
             <Link
-              href="/admin/platform"
+              href={`/${storeSlug}`}
+              target="_blank"
               onClick={closeMobileSidebar}
-              title={isCollapsed ? "Admin da plataforma" : undefined}
-              className={`group flex items-center gap-3 rounded-2xl px-4 py-2.5 text-sm font-semibold transition-all ${desktopItemLayout} ${
-                pathname.startsWith("/admin/platform")
-                  ? "bg-[var(--brand-soft)] text-[var(--brand)]"
-                  : "text-gray-600 hover:bg-[#faf5ef] hover:text-gray-950"
-              }`}
+              title={isCollapsed ? "Ver vitrine" : undefined}
+              className={`group mb-2 flex w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-white px-4 py-3 text-sm font-bold text-gray-700 shadow-sm transition-colors hover:border-[#171311] hover:bg-[#171311] hover:text-white focus-visible:border-[#171311] focus-visible:bg-[#171311] focus-visible:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-200 ${desktopItemLayout}`}
             >
-              <Store
-                size={19}
-                className={`shrink-0 transition-colors ${
-                  pathname.startsWith("/admin/platform")
-                    ? "text-[var(--brand)]"
-                    : "text-gray-400 group-hover:text-gray-950"
-                }`}
-              />
-              <span className={desktopLabelVisibility}>Admin da plataforma</span>
+              <ExternalLink size={18} className="shrink-0" />
+              <span className={desktopLabelVisibility}>Ver vitrine</span>
             </Link>
+          ) : (
+            <button
+              disabled
+              title={isCollapsed ? "Vitrine indisponível" : undefined}
+              className={`mb-2 flex w-full cursor-not-allowed items-center gap-3 rounded-2xl bg-gray-100 px-4 py-3 text-sm font-bold text-gray-400 ${desktopItemLayout}`}
+            >
+              <ExternalLink size={18} className="shrink-0" />
+              <span className={desktopLabelVisibility}>Ver vitrine</span>
+            </button>
           )}
-        </nav>
-      </div>
 
-      <div className="mt-auto border-t border-[var(--line)] p-3">
-        {storeSlug ? (
-          <Link
-            href={`/${storeSlug}`}
-            target="_blank"
-            onClick={closeMobileSidebar}
-            title={isCollapsed ? "Ver vitrine" : undefined}
-            className={`group mb-2 flex w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-white px-4 py-3 text-sm font-bold text-gray-700 shadow-sm transition-colors hover:border-[#171311] hover:bg-[#171311] hover:text-white focus-visible:border-[#171311] focus-visible:bg-[#171311] focus-visible:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-200 ${desktopItemLayout}`}
-          >
-            <ExternalLink size={18} className="shrink-0" />
-            <span className={desktopLabelVisibility}>Ver vitrine</span>
-          </Link>
-        ) : (
           <button
-            disabled
-            title={isCollapsed ? "Vitrine indisponível" : undefined}
-            className={`mb-2 flex w-full cursor-not-allowed items-center gap-3 rounded-2xl bg-gray-100 px-4 py-3 text-sm font-bold text-gray-400 ${desktopItemLayout}`}
+            type="button"
+            onClick={handleLogout}
+            title={isCollapsed ? "Sair" : undefined}
+            className={`group flex w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-white px-4 py-3 text-sm font-bold text-gray-700 shadow-sm transition-colors hover:border-red-600 hover:bg-red-600 hover:text-white focus-visible:border-red-600 focus-visible:bg-red-600 focus-visible:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-100 ${desktopItemLayout}`}
           >
-            <ExternalLink size={18} className="shrink-0" />
-            <span className={desktopLabelVisibility}>Ver vitrine</span>
+            <LogOut size={19} className="shrink-0" />
+            <span className={desktopLabelVisibility}>Sair</span>
           </button>
-        )}
-
-        <button
-          type="button"
-          onClick={handleLogout}
-          title={isCollapsed ? "Sair" : undefined}
-          className={`group flex w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-white px-4 py-3 text-sm font-bold text-gray-700 shadow-sm transition-colors hover:border-red-600 hover:bg-red-600 hover:text-white focus-visible:border-red-600 focus-visible:bg-red-600 focus-visible:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-100 ${desktopItemLayout}`}
-        >
-          <LogOut size={19} className="shrink-0" />
-          <span className={desktopLabelVisibility}>Sair</span>
-        </button>
+        </div>
       </div>
     </aside>
   );
