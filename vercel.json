@@ -29,7 +29,9 @@
       "feat/finance-v1-20261205": false,
       "feat/finance-operational-migration-20261208": false,
       "fix/ifood-storage-optimization": false,
-      "fix/ci-supabase-stability": false
+      "fix/ci-supabase-stability": false,
+      "release/sidebar-scroll-production-base-20261222": false,
+      "release/sidebar-scroll-isolated-20261222": false
     }
   }
 }
