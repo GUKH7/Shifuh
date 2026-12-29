@@ -84,8 +84,8 @@ test("Vercel keeps Git auto-deploy of main disabled independently of preview pro
 });
 
 const workflowPath = path.join(__dirname, "..", ".github", "workflows");
-const validationWorkflow = fs.readFileSync(path.join(workflowPath, "ci.yml"), "utf8");
-const productionWorkflow = fs.readFileSync(path.join(workflowPath, "release-production.yml"), "utf8");
+const validationWorkflow = fs.readFileSync(path.join(workflowPath, "ci.yml"), "utf8").replace(/\r\n/g, "\n");
+const productionWorkflow = fs.readFileSync(path.join(workflowPath, "release-production.yml"), "utf8").replace(/\r\n/g, "\n");
 
 test("CI manual validation has no deployment inputs, secrets or deployment job", () => {
   const ci = validationWorkflow;

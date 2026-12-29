@@ -12,7 +12,7 @@ test("operational candidate has five complete dynamic month constraints",()=>{
   assert.ok(!/2026-12|2027-01|2027-02/.test(sql));
 });
 function validateFunctionBoundaries(source){
- const lines=source.split("\n");
+ const lines=source.replace(/\r\n/g, "\n").split("\n");
  const begins=lines.map((line,i)=>({line,i})).filter(x=>x.line.startsWith("create function "));
  if(begins.length!==8)throw Error("Expected eight function definitions");
  const seen=new Set();let plCount=0,wrapperCount=0;

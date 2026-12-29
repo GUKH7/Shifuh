@@ -3,6 +3,9 @@
 -- Install extensions only in local Supabase; never create a cloud branch for this pilot.
 -- The intended sole target is /api/cron/ifood/resilient-orders on the approved deployment.
 -- Vault secrets: ifood_pilot_cron_url (full approved HTTPS endpoint), ifood_pilot_cron_secret.
+-- Match the Vault bearer exclusively to IFOOD_PILOT_CRON_SECRET on the Vercel server.
+-- The legacy CRON_SECRET must remain distinct; it is rejected in official mode.
+-- Review pg_net queue/response table and schema privileges before provisioning a real bearer.
 -- Avoid logging credentials or HTTP response bodies; inspect statuses only.
 -- Before activation confirm no existing cron/VM worker or legacy deployment can poll.
 -- Example (commented intentionally):
