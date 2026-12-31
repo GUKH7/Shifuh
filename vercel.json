@@ -6,6 +6,7 @@
   "git": {
     "deploymentEnabled": {
       "main": false,
+      "fix/ifood-scheduler-homologation-20261229": false,
       "feature/onboarding-pr-a-20261029": false,
       "feat/store-setup-onboarding-20261030": false,
       "feat/commercial-actions-20261030": false,

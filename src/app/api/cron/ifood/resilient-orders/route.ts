@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/server";
 import { syncIfoodOrdersWithResilience } from "@/lib/ifood/order-sync-resilience";
 import { IfoodApiError, readyToPickupIfoodOrder, dispatchIfoodOrder, getIfoodOrderDetails } from "@/lib/ifood/orders";
 import { randomUUID } from "node:crypto";
+import { authorizeIfoodScheduler } from "@/lib/ifood/scheduler-auth";
 import { claimPilotPolling, finishPilotPolling, advancePilotCommands, retryDelay } from "@/lib/ifood/pilot-persistence";
 import { createIfoodCronBudget } from "@/lib/ifood/cron-budget";
 import { withIfoodSqlSignal } from "@/lib/ifood/sql-abort";
@@ -19,9 +20,12 @@ export const maxDuration = 60;
 const CONCURRENCY = 2;
 
 function isAuthorized(request: Request) {
-  const secret = process.env.CRON_SECRET?.trim();
-  if (!secret) return !isIfoodOrdersOnly() && process.env.NODE_ENV !== "production";
-  return request.headers.get("authorization") === `Bearer ${secret}`;
+  return authorizeIfoodScheduler(request.headers.get("authorization"), {
+    official: isIfoodOrdersOnly(),
+    officialSecret: process.env.IFOOD_PILOT_CRON_SECRET,
+    legacySecret: process.env.CRON_SECRET,
+    production: process.env.NODE_ENV === "production",
+  });
 }
 
 export async function GET(request: Request) {

@@ -59,7 +59,7 @@ async function child(){
   assert.equal(provider.hostname,"127.0.0.1");assert.equal(provider.protocol,"http:");
   assert.equal(process.env.IFOOD_ORDERS_ONLY,"true");
   const {GET}=load("src/app/api/cron/ifood/resilient-orders/route.ts",db);
-  const res=await GET(new Request("http://localhost/api/cron/ifood/resilient-orders",{headers:{authorization:"Bearer "+process.env.CRON_SECRET}}));
+  const res=await GET(new Request("http://localhost/api/cron/ifood/resilient-orders",{headers:{authorization:"Bearer "+process.env.IFOOD_PILOT_CRON_SECRET}}));
   const body=await res.json();console.log("PILOT_RESULT "+JSON.stringify({status:res.status,body}));
 }
 function worker(env){
@@ -92,7 +92,7 @@ async function verifyActualScheduler({db,merchantId,env,providerCalls,controls})
   const secret="fixture-"+randomUUID();
   const urlName=job+"-url",secretName=job+"-secret";
   let vaultCreated=false;
-  const scheduledEnv={...env,CRON_SECRET:secret,IFOOD_PILOT_DISPATCH_ENABLED:"false"};
+  const scheduledEnv={...env,IFOOD_PILOT_CRON_SECRET:secret,IFOOD_PILOT_DISPATCH_ENABLED:"false"};
   const ticks=[],active=new Set();let paused=false,jobId=null,installed=false;
   const bridge=createServer(async(req,res)=>{
     if(req.method!=="GET"||req.url!=="/api/cron/ifood/resilient-orders"||req.headers.authorization!=="Bearer "+secret){
@@ -233,7 +233,7 @@ async function parent(){
     }catch(error){res.writeHead(500);res.end(String(error));}
   });
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
-  const env={IFOOD_MERCHANT_API_BASE_URL:"http://127.0.0.1:"+server.address().port,IFOOD_ORDERS_ONLY:"true",IFOOD_CUTOVER_PAUSED:"false",IFOOD_PILOT_RESTAURANT_ID:restaurantId,IFOOD_PILOT_MERCHANT_ID:merchantId,IFOOD_PILOT_RECEIVE_ENABLED:"true",IFOOD_PILOT_ACCEPT_ENABLED:"false",IFOOD_PILOT_DISPATCH_ENABLED:"true",IFOOD_PERSISTED_REPLAY_ENABLED:"false",CRON_SECRET:"fixture-cron"};
+  const env={IFOOD_MERCHANT_API_BASE_URL:"http://127.0.0.1:"+server.address().port,IFOOD_ORDERS_ONLY:"true",IFOOD_CUTOVER_PAUSED:"false",IFOOD_PILOT_RESTAURANT_ID:restaurantId,IFOOD_PILOT_MERCHANT_ID:merchantId,IFOOD_PILOT_RECEIVE_ENABLED:"true",IFOOD_PILOT_ACCEPT_ENABLED:"false",IFOOD_PILOT_DISPATCH_ENABLED:"true",IFOOD_PERSISTED_REPLAY_ENABLED:"false",CRON_SECRET:"fixture-legacy-cron",IFOOD_PILOT_CRON_SECRET:"fixture-official-cron"};
   const previous=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));Object.assign(process.env,env);
   const tick=async()=>{const x=await worker(env);assert.equal(x.status,200,JSON.stringify(x));return x;};
   let localId;
@@ -245,6 +245,10 @@ async function parent(){
     const persistence=load("src/lib/ifood/pilot-persistence.ts",db);
     const unauthorized=await denied.rpc("ifood_pilot_claim_poll",{p_restaurant:restaurantId,p_merchant:merchantId,p_token:randomUUID()});assert.ok(unauthorized.error);
     const forged=await denied.from("ifood_order_events").insert({restaurant_id:restaurantId,merchant_id:merchantId,ifood_order_id:orderId,ifood_event_id:randomUUID(),event_code:"RTP",processed_at:new Date().toISOString()});assert.ok(forged.error);
+    const {GET}=load("src/app/api/cron/ifood/resilient-orders/route.ts",db);
+    const legacyRequest=new Request("http://localhost/api/cron/ifood/resilient-orders",{headers:{authorization:"Bearer "+env.CRON_SECRET}});
+    assert.equal((await GET(legacyRequest)).status,401,"Legacy bearer must be rejected by the actual official route");
+    assert.deepEqual(calls,[],"Rejected legacy bearer must not reach the provider");
     // Real separate workers: one holds a poll while another attempts to claim.
     holdPoll=true;push("PLC");const first=tick();
     for(let i=0;i<200&&!held;i++)await sleep(25);

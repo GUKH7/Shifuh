@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL, fileURLToPath } = require("node:url");
 const { syncBuiltinESMExports } = require("node:module");
 
 const root = path.resolve(__dirname, "..");
@@ -41,12 +42,12 @@ const sourceRedirects = new Map(
 
 function isLegacySourceRead() {
   const stack = new Error().stack || "";
-  return legacySourceTests.some((testPath) => stack.includes(testPath));
+  return legacySourceTests.some((testPath) => stack.includes(testPath) || stack.includes(pathToFileURL(testPath).href));
 }
 
 fs.readFileSync = function readFileSyncWithCurrentSource(file, ...args) {
   if ((typeof file === "string" || file instanceof URL) && isLegacySourceRead()) {
-    const absolutePath = file instanceof URL ? null : path.resolve(String(file));
+    const absolutePath = file instanceof URL ? fileURLToPath(file) : path.resolve(String(file));
     const redirectedPath = absolutePath ? sourceRedirects.get(absolutePath) : null;
     if (redirectedPath) return originalReadFileSync(redirectedPath, ...args);
   }

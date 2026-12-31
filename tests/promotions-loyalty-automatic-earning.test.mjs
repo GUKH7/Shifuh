@@ -5,7 +5,7 @@ import test from "node:test";
 const migration = fs.readFileSync(
   "supabase/migrations/20260908122000_loyalty_automatic_earning.sql",
   "utf8",
-);
+).replace(/\r\n/g, "\n");
 
 test("pedido concluído dispara acúmulo apenas na primeira chegada a done", () => {
   assert.match(migration, /after insert or update of status on public\.orders/);
